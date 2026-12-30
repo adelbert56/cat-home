@@ -103,7 +103,7 @@ html { scroll-padding-bottom: 6rem; }
 .hall { display: grid; gap: .6rem; grid-template-rows: auto auto 1fr auto; min-height: calc(100dvh - 4.6rem); }
 .hall > .card { align-self: start; }
 .roost { border-radius: .6rem; padding: .5rem .4rem .6rem; min-width: 0; background: linear-gradient(#0c1530b0, #0c153080), url(../assets/cats/building.webp) 50% 0 / 160% auto; }
-.roost h2 { font-size: 1.1rem; line-height: 1.4; padding-inline: .3rem; }
+.roost h2 { font-size: 1.1rem; line-height: 1.4; padding: 0 .3rem; margin-bottom: .5rem; }
 .people { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: .45rem; }
 .people li, #my-cat { display: grid; grid-template-rows: 3.5rem auto auto; justify-items: center; align-content: start; text-align: center; min-width: 0; }
 .people li { position: relative; }

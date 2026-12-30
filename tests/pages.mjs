@@ -45,6 +45,8 @@ const check = () => {
       if ((x + 0.05) / (y + 0.05) < (big ? 3 : 4.5)) out.push(`對比 ${((x + 0.05) / (y + 0.05)).toFixed(2)} ${name(e)}`);
     }
   });
+  const head = document.getElementById('crowd-title');
+  if (shown(head)) document.querySelectorAll('#people img').forEach((c) => { const a = area(head); const r = c.getBoundingClientRect(); if (r.top < a.bottom && r.left < a.right) out.push(`貓碰到標題 ${Math.round(a.bottom - r.top)}px`); });
   document.querySelectorAll('button, summary, input:not([type=radio])').forEach((b) => { if (shown(b)) { const r = b.getBoundingClientRect(); if (r.height < 43.5 || r.width < 43.5) out.push(`太小 ${Math.round(r.width)}x${Math.round(r.height)} ${b.textContent.trim() || b.id}`); } });
   if (document.documentElement.scrollWidth > innerWidth) out.push('水平捲動');
   return [...new Set(out)];
