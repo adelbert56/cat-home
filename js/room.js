@@ -12,11 +12,16 @@ export const T = {
   prune: 15000, // 等候室裡斷線多久就移除
   lockGrace: 600, // 時限到了之後，等最後一批訊息抵達
   earlyLock: 1200, // 全部出招後提早鎖定前的緩衝
-  ackWait: 4000, // 等大家回報「已鎖定」
+  ackWait: 6000, // 等大家回報「已鎖定」
   soloWait: 20000, // 只剩一台裝置在線時，多等別人回來的時間
   revealWait: 12000, // 等人公開亂數的上限
-  resend: 1500, // 還沒被房主收錄的訊息多久重送
-  push: 250, // 房主合併廣播的間隔
+  resend: 2500, // 還沒被房主收錄的訊息多久重送
+  push: 250, // 房主合併廣播的最短間隔
+  // 免費方案每秒 100 則，1 則廣播給 12 人算 13 則，所以人越多間隔越長。
+  pushEach: 80, // 每多一人，房主廣播間隔加這麼多
+  slotEach: 190, // 自動送出的訊息照加入順序輪流，每人隔這麼久
+  idle: 5000, // 還沒出招的人，多久後才先送出「未出招」的承諾；大多數人只需要送一次
+  relay: 6000, // 公開階段多久後開始幫別人轉送
   lead: 800, // 揭曉後多久開始展示，讓各裝置同時開始
   noRoom: 5000,
 };
@@ -282,7 +287,9 @@ export class Room {
     const my = this.mine();
     if (!my) return;
     const turn = this.turn();
-    if (s.phase === 'pick' && s.commits[id] !== my.commit) {
+    if (s.phase === 'pick') {
+      const early = my.move === null && this.hostNow() < s.at + Math.min(T.idle, this.game().pickMs / 3);
+      if (early || s.commits[id] === my.commit) return;
       this.repeat('commit', () => ({ t: 'commit', round: s.round, turn, commit: my.commit, placed: my.move !== null }));
     } else if (s.phase === 'seal' && !s.acks.includes(id) && s.commits[id]) {
       const lock = this.lock();
@@ -301,7 +308,7 @@ export class Room {
   // 看過別人公開、房主卻還沒收錄的，幫忙轉送。內容對得上承諾才會被採用，所以誰轉送都一樣。
   relay(my, turn) {
     const { s } = this;
-    if (this.now() - this.hostToLocal(s.at) < T.resend) return;
+    if (this.now() - this.hostToLocal(s.at) < T.relay) return;
     for (const [id, r] of Object.entries(my.seen)) {
       if (id === this.me.id || s.reveals[id]) continue;
       this.repeat(`relay${turn}${id}`, () => ({ t: 'reveal', id, round: s.round, turn, seal: this.seal(), seed: r.seed, move: r.move }));
@@ -317,11 +324,15 @@ export class Room {
       if (m.t === 'reveal') { this.send(m); this.takeReveal(m); } else this.rule(m);
       return;
     }
-    // 人多時錯開，避免同一瞬間超過免費方案的每秒訊息上限。
-    // 使用者剛按下的招式不等；內容在送出當下才組，舊的不會蓋掉新的。
+    // 使用者剛按下的招式立刻送，其他自動送出的錯開。內容在送出當下才組，舊的不會蓋掉新的。
     const quick = key === 'join' || (key === 'commit' && this.mine().move !== null);
-    if (quick) this.send(build());
-    else this.later(this.spread() * this.s.players.length * 60, () => this.send(build()));
+    if (quick) { this.send(build()); return; }
+    // 照加入順序輪流送，比隨機錯開更不會撞在同一秒。
+    const wait = this.s.players.findIndex((p) => p.id === this.me.id) * T.slotEach;
+    this.sentAt[key] = now + wait;
+    this.later(wait, () => {
+      if (key !== 'commit' || this.s.commits[this.me.id] !== this.mine()?.commit) this.send(build());
+    });
   }
 
   takeReveal(m) {
@@ -552,7 +563,7 @@ export class Room {
     if (!this.s) this.lookForRoom(now);
     if (this.s && this.isHost() && now >= this.holdUntil && !this.fault) {
       this.hostTick(now);
-      if (this.dirty && now - this.pushedAt >= T.push) {
+      if (this.dirty && now - this.pushedAt >= Math.max(T.push, this.s.players.length * T.pushEach)) {
         this.dirty = false;
         this.pushedAt = now;
         this.beatAt = now;

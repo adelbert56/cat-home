@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://fcuejsphwvqpdmhtchio.supabase.co wss://fcuejsphwvqpdmhtchio.supabase.co; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a1022">
+<title>轉彎列車</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css">
+<script defer src="js/vendor/supabase-2.121.0.js"></script>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<header class="top">
+  <h1>轉彎列車</h1>
+  <p id="top-code" class="top-code" hidden>房號 <strong></strong></p>
+</header>
+<p id="banner" class="banner" role="status" hidden></p>
+<main>
+  <section id="home" hidden>
+    <form id="form" novalidate>
+      <label for="name">你的暱稱</label>
+      <input id="name" name="name" autocomplete="nickname" maxlength="32" placeholder="最多 8 個字" aria-describedby="error">
+      <p id="invited" class="invited" hidden></p>
+      <p id="error" class="error" role="alert"></p>
+      <div id="invited-actions" hidden>
+        <button class="primary" type="submit" data-act="invited">加入房間</button>
+        <button id="other" class="plain" type="button">改開新房間或輸入別的房號</button>
+      </div>
+      <div id="home-actions" class="home-actions">
+        <button class="primary" type="submit" data-act="create">開房間</button>
+        <div class="join">
+          <label for="code">或輸入朋友給的房號</label>
+          <div class="join-row">
+            <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8" placeholder="4 碼">
+            <button type="submit" data-act="join">加入</button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </section>
+
+  <section id="wait" hidden>
+    <p id="wait-text" class="lead" role="status"></p>
+    <button id="wait-retry" type="button" hidden>再試一次</button>
+    <button id="wait-back" class="plain" type="button">回首頁</button>
+  </section>
+
+  <section id="lobby" hidden>
+    <div class="grid">
+      <div class="card invite">
+        <h2>邀請大家加入</h2>
+        <p class="big-code" id="big-code"></p>
+        <div id="qr" class="qr" role="img" aria-label="加入房間的 QR Code"></div>
+        <button id="copy-link" type="button">複製邀請連結</button>
+      </div>
+      <div class="card">
+        <h2>已經到的人 <span id="count" class="count"></span></h2>
+        <ul id="people" class="people"></ul>
+        <h2>兩個時段的名額</h2>
+        <div class="quota">
+          <div><span class="slot">2/4-7</span><strong id="q0"></strong></div>
+          <div class="steps" id="steps">
+            <button type="button" id="less" aria-label="2/4-7 減 1 人，2/8-10 加 1 人">−</button>
+            <button type="button" id="more" aria-label="2/4-7 加 1 人，2/8-10 減 1 人">＋</button>
+          </div>
+          <div><span class="slot">2/8-10</span><strong id="q1"></strong></div>
+        </div>
+        <p id="lobby-note" class="note" role="status"></p>
+        <button id="begin" class="primary" type="button">人到齊了，開始</button>
+        <button id="sit" class="primary" type="button" hidden>加入這一局</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="game" hidden>
+    <div class="status">
+      <div>
+        <h2 id="step" role="status"></h2>
+        <p id="step-note" class="note"></p>
+      </div>
+      <p id="clock" class="clock" role="timer" aria-label="剩餘秒數"></p>
+    </div>
+    <div id="stage" class="card"></div>
+    <div id="result" hidden>
+      <div class="lists">
+        <div class="card"><h3>2/4-7</h3><ul id="r0"></ul></div>
+        <div class="card"><h3>2/8-10</h3><ul id="r1"></ul></div>
+      </div>
+      <p id="forfeit" class="note" hidden></p>
+      <p id="verified" class="note"></p>
+      <div class="row">
+        <button id="copy-result" type="button">複製名單</button>
+        <button id="again" class="primary" type="button">再來一局</button>
+      </div>
+    </div>
+  </section>
+  <button id="leave" class="plain" type="button" hidden>離開房間</button>
+</main>
+<p id="toast" class="toast" role="status"></p>
+<noscript>這個遊戲需要開啟 JavaScript。</noscript>
+</body>
+</html>

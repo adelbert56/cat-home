@@ -269,8 +269,7 @@ test('丟訊息三成也走得完', () => {
   let k = 7;
   w.tamper = (m) => { k = (k * 48271) % 2147483647; return k % 10 < 3 ? null : m; };
   const all = w.party(5);
-  w.run(4000);
-  assert.equal(all[0].room.s.players.length, 5);
+  w.until(() => all[0].room.s?.players.length === 5, 30000);
   all[0].room.begin();
   w.done();
   same(all);
