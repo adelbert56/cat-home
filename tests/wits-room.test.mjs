@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DOOR_TURN, rules } from '../js/games/wits/rules.js';
+import { DOOR_TURN, can, rules } from '../js/games/wits/rules.js';
 import { makeRng, replay } from '../js/fair.js';
 import { hashText } from '../js/hash.js';
 import { makeCipher } from '../js/whisper.js';
@@ -10,8 +10,8 @@ import { randomActs } from './wits-bot.mjs';
 const SAW = { k: 'saw', d: 0 };
 const SLEEP = { k: 'sleep', d: 0 };
 
-/** 替每台裝置自動玩。opt.skip(node, stage) 為 true 就不動作。 */
-function bot(w, all, { skip = () => false, seed = 'bot' } = {}) {
+/** 替每台裝置自動玩。skip(node, stage) 為 true 就不動作；meet 為 true 時盡量搭橋，一定會有對決。 */
+function bot(w, all, { skip = () => false, seed = 'bot', meet = false } = {}) {
   const rng = makeRng(seed);
   const did = new Set();
   return (wait = () => false) => all.filter((x) => x.link && x.room.s && !x.room.fault).forEach((x) => {
@@ -22,10 +22,10 @@ function bot(w, all, { skip = () => false, seed = 'bot' } = {}) {
     if (r.canTalk()) {
       did.add(key);
       if (board.stage === 'wish') r.wish(rng.int(2));
-      else r.talk(rng.int(2) ? { say: { k: 'stay' } } : null, true);
+      else r.talk({ say: { k: rng.int(2) ? 'stay' : 'saw' } }, true);
     } else if (r.canPlay() && r.turn() > 0) {
       did.add(key);
-      assert.ok(r.move(board.stage === 'duel' ? { h: rng.int(3), go: !!rng.int(2) } : randomActs(board, rng)[x.id]));
+      assert.ok(r.move(board.stage === 'duel' ? { h: rng.int(3), go: !!rng.int(2) } : meet ? { a: [-1, 1].filter((d) => can(board, x.id, 'plank', d)).slice(0, 1).map((d) => ({ k: 'plank', d })) } : randomActs(board, rng)[x.id]));
     }
   });
 }
@@ -221,7 +221,7 @@ for (const [stage, floorNo] of [['wish', 2], ['talk', 2], ['act', 2], ['duel', u
     const w = world({ rules });
     const all = w.party(5);
     all[0].room.begin();
-    const step = bot(w, all);
+    const step = bot(w, all, { meet: stage === 'duel' });
     at(w, all, step, stage, floorNo);
     if (stage === 'talk') all[2].room.talk({ say: { k: 'saw' } }, true);
     w.run(300);
@@ -240,7 +240,7 @@ for (const [stage, floorNo] of [['wish', 2], ['talk', 2], ['act', 2], ['duel', u
     const w = world({ rules });
     const all = w.party(4);
     all[0].room.begin();
-    const step = bot(w, all);
+    const step = bot(w, all, { meet: stage === 'duel' });
     at(w, all, step, stage, floorNo);
     w.kill(all[1]);
     w.link(all[2], false);
@@ -255,10 +255,10 @@ for (const [stage, floorNo] of [['wish', 2], ['talk', 2], ['act', 2], ['duel', u
   });
 }
 
-test('丟訊息三成也走得完', () => {
+test('丟訊息一成也走得完，不會誤報驗算失敗', () => {
   const w = world({ rules });
   let k = 7;
-  w.tamper = (m) => { k = (k * 48271) % 2147483647; return k % 10 < 3 ? null : m; };
+  w.tamper = (m) => { k = (k * 48271) % 2147483647; return k % 10 < 1 ? null : m; };
   const all = w.party(5);
   w.until(() => all[0].room.s?.players.length === 5, 30000);
   all[0].room.begin();

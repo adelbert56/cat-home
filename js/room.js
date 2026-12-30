@@ -17,6 +17,7 @@ export const T = {
   soloWait: 20000, // 只剩一台裝置在線時，多等別人回來的時間
   revealWait: 12000, // 決定獎項的回合，等人公開的上限
   moveWait: 6000, // 其他回合等人亮招的上限
+  pacedWait: 12000, // paced 的玩法回合多，多等一點讓別人有時間轉送
   resend: 2500, // 還沒被房主收錄的訊息多久重送
   push: 250, // 房主合併廣播的最短間隔
   // 免費方案每秒 100 則，1 則廣播給 12 人算 13 則，所以人越多間隔越長。
@@ -446,7 +447,9 @@ export class Room {
   // 看過別人公開、房主卻還沒收錄的，幫忙轉送。內容對得上承諾才會被採用，所以誰轉送都一樣。
   relay(my, turn) {
     const { s } = this;
-    if (this.now() - this.hostToLocal(s.at) < T.relay) return;
+    // paced 時，每個人都輪過一次又沒收錄，就開始轉送，不能等到房主收場才送。
+    const wait = this.game().paced ? T.resend + s.players.length * T.slotEach : T.relay;
+    if (this.now() - this.hostToLocal(s.at) < wait) return;
     for (const [id, r] of Object.entries(my.seen)) {
       if (id === this.me.id || s.reveals[id]) continue;
       this.repeat(`relay${turn}${id}`, () => ({ t: 'reveal', id, round: s.round, turn, seal: this.seal(), seed: r.seed, move: r.move }));
@@ -714,7 +717,7 @@ export class Room {
     const { strict, seeds } = this.step();
     if (strict && (seeds || Object.keys(s.commits).length)) { this.phase('seal', T.ackWait); return; }
     s.contributors = here.filter((id) => s.commits[id]);
-    this.phase('reveal', T.moveWait);
+    this.phase('reveal', this.game().paced ? T.pacedWait : T.moveWait);
   }
 
   record(entry) {
