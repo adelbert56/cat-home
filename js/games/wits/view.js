@@ -614,7 +614,7 @@ export function mount(root, api) {
       askWho(others(), (to) => { speak({ k: ask.k, to }); update(v); }, { step: 'say' });
     } else if (ask.step === 'whisper') {
       const ids = others().filter(api.canWhisper);
-      say('要對誰說悄悄話？', '只有對方看得到，可以說 1 句。');
+      say('要對誰說悄悄話？', '不會出現在別人的畫面上，可以說 1 句。');
       show({
         cols: ids.length > 4 ? 4 : 2, cls: 'who',
         buttons: ids.map((id) => ({ id, off, text: player(id).name, run: () => { ask = { step: 'what', to: id }; update(v); } })),
@@ -622,7 +622,7 @@ export function mount(root, api) {
       });
     } else if (ask.step === 'what') {
       const { to } = ask;
-      say(`悄悄對${nameOf(to)}說什麼？`, '只有對方看得到。');
+      say(`悄悄對${nameOf(to)}說什麼？`, '不會出現在別人的畫面上。');
       show({
         cols: 2, cls: 'talk',
         buttons: WHISPERS.filter((k) => n > 2 || k !== 'gang').map((k) => ({ id: k, off, text: loud({ k }), run: () => {
@@ -634,7 +634,7 @@ export function mount(root, api) {
       });
     } else {
       const { to } = ask;
-      say(`找${nameOf(to)}一起擠走誰？`, '只有對方看得到。');
+      say(`找${nameOf(to)}一起擠走誰？`, '不會出現在別人的畫面上。');
       askWho(others().filter((id) => id !== to), (who) => api.whisper(to, { k: 'gang', to: who }), { step: 'what', to });
     }
   }

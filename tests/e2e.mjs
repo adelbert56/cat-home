@@ -559,6 +559,29 @@ const cases = {
     assert.match(await empty.textContent('#error'), /房號是 4 碼/);
   },
 
+  // 新舊版本：每個程式檔都帶版本標記；遇到別版本的房間會提示重新整理
+  async version(c) {
+    const files = [];
+    const p = await device(c, { url: 'about:blank' });
+    p.on('request', (r) => { if (/\.(m?js|css)(\?|$)/.test(r.url())) files.push(r.url().split('/ladder-game/')[1]); });
+    await p.goto(`${site.url}?net=local&room=AB2C`);
+    await p.fill('#name', '新來的');
+    assert.ok(files.length > 15, `${files.length}`);
+    assert.deepEqual(files.filter((x) => !/\?v=[0-9a-f]{10}$/.test(x)), []);
+    const old = await c[0].newPage();
+    await old.goto(site.url);
+    await old.evaluate(() => {
+      const bus = new BroadcastChannel('ladderdraw:AB2C');
+      const from = '00000000000000aa';
+      setInterval(() => { bus.postMessage({ ping: from }); bus.postMessage({ t: 'state', from, now: Date.now(), s: { v: 1, room: 'AB2C' } }); }, 300);
+    });
+    await p.click('[data-act=invited]');
+    await p.waitForFunction(() => document.getElementById('wait-text').textContent.includes('請大家都重新整理'), null, { timeout: 8000 });
+    assert.equal(await p.textContent('#wait-retry'), '重新整理');
+    await shot(p, '版本提示-360');
+    assert.deepEqual(p.errors, []);
+  },
+
   async offline(c) {
     const p = await device(c);
     await p.net(false);

@@ -3,7 +3,7 @@
 import { canonical, randomHex } from './hash.js';
 import { MAX_ITEMS, MIN_ITEMS, blankItems, evenCounts, itemProblems } from './items.js';
 import { commitOf, keyHash, keyOk, keyTurns, lockHash, sealHash, secureInt, startChain, stepOf, replay, wishHash } from './fair.js';
-import { CATS, MAX_AGAIN, MAX_PLAYERS, MIN_PLAYERS, cleanName, nameKey, isMessage, isState } from './check.js';
+import { CATS, MAX_AGAIN, MAX_PLAYERS, MIN_PLAYERS, cleanName, nameKey, VERSION, isMessage, isState, otherVersion } from './check.js';
 
 export const T = {
   beat: 3000, // 房主報平安
@@ -296,6 +296,11 @@ export class Room {
   later(ms, run) { this.queue.push({ at: this.now() + ms, run }); }
 
   receive(m) {
+    if (!this.closed && !this.s && otherVersion(m) !== null) {
+      // 開新房間時撞到別版本正在用的房號，換一個就好；要加入的才需要提示。
+      this.onNotice(this.mode === 'create' ? 'code-used' : 'version', otherVersion(m) > VERSION);
+      return;
+    }
     if (this.closed || !isMessage(m) || m.from === this.me.id) return;
     if (m.t === 'state') this.takeState(m.s, m.now, m.from);
     else if (m.t === 'beat') this.takeBeat(m);
@@ -906,7 +911,7 @@ export class Room {
   found(now) {
     this.mode = 'join';
     this.s = {
-      v: 2, room: this.code, epoch: 1, rev: 1, host: this.me.id, round: 1, phase: 'lobby',
+      v: VERSION, room: this.code, epoch: 1, rev: 1, host: this.me.id, round: 1, phase: 'lobby',
       players: [{ id: this.me.id, name: cleanName(this.me.name), cat: this.freeCat() }], items: blankItems(1), custom: false,
       game: this.gameId, turns: 1, at: now, until: 0,
       commits: {}, placed: [], acks: [], contributors: null, reveals: {}, talk: {}, again: [], wishes: {}, log: [], digest: null,

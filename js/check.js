@@ -11,6 +11,8 @@ export const CODE_CHARS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const MOVE_MAX = 400;
 export const MAX_AGAIN = 5; // 同一回合最多重新封條幾次
 
+export const VERSION = 2; // 狀態格式的版本；改到舊頁面看不懂時加 1
+
 const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const isId = (x) => typeof x === 'string' && /^[0-9a-f]{16}$/.test(x);
 const isHash = (x) => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x);
@@ -41,7 +43,7 @@ function isLogEntry(e) {
 }
 
 export function isState(s) {
-  if (!isObj(s) || s.v !== 2 || !isCode(s.room) || !isId(s.host) || !PHASES.includes(s.phase)) return false;
+  if (!isObj(s) || s.v !== VERSION || !isCode(s.room) || !isId(s.host) || !PHASES.includes(s.phase)) return false;
   if (!isInt(s.epoch, 1, 1e6) || !isInt(s.rev, 1, 1e9) || !isInt(s.round, 1, 1e6)) return false;
   if (!Array.isArray(s.players) || s.players.length < 1 || s.players.length > MAX_PLAYERS) return false;
   if (!s.players.every((p) => isObj(p) && isId(p.id) && isName(p.name) && isInt(p.cat, 0, CATS - 1))) return false;
@@ -76,6 +78,11 @@ const BODY = {
   ack: (m) => isInt(m.round, 1, 1e6) && isHash(m.lock) && [undefined, true].includes(m.used),
   reveal: (m) => isId(m.id) && isInt(m.round, 1, 1e6) && isInt(m.turn, 0, MAX_TURNS) && isHash(m.seal) && isReveal(m),
 };
+
+/** 房間裡有人用不同版本的頁面時，回傳對方的版本；其他情況是 null。 */
+export function otherVersion(m) {
+  return isObj(m) && isId(m.from) && m.t === 'state' && isObj(m.s) && isInt(m.s.v, 1, 1e6) && m.s.v !== VERSION ? m.s.v : null;
+}
 
 export function isMessage(m) {
   try {

@@ -43,7 +43,10 @@ await pages[0].evaluate(() => {
   };
   requestAnimationFrame(step);
 });
+await cdp.send('Performance.enable');
+const busy = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value])).TaskDuration;
 await pages[0].click('#begin');
+const from = [Date.now(), await busy()];
 // 每台都搭橋（一定有對決），節奏固定，兩個版本做一樣的事
 await Promise.all(pages.map((p, i) => p.evaluate((n) => {
   let key = '';
@@ -61,6 +64,7 @@ await Promise.all(pages.map((p, i) => p.evaluate((n) => {
   }, 200);
 }, i)));
 await pages[0].waitForFunction(() => document.getElementById('stage').dataset.phase === 'done', null, { timeout: 240000 });
+const cpu = (100 * (await busy() - from[1])) / ((Date.now() - from[0]) / 1000);
 const all = await pages[0].evaluate(() => window.frames6);
 for (const [key, list] of Object.entries(all)) {
   const sorted = [...list].sort((a, b) => a - b);
@@ -68,5 +72,6 @@ for (const [key, list] of Object.entries(all)) {
   const slow = list.filter((x) => x > 34).length;
   console.log(`${key}：平均 ${(1000 / mean).toFixed(1)} 幀，95% 的幀在 ${sorted[Math.floor(sorted.length * 0.95)].toFixed(1)} 毫秒內，超過 34 毫秒的占 ${((100 * slow) / list.length).toFixed(1)}%（${list.length} 幀）`);
 }
+console.log(`主執行緒忙碌時間：${cpu.toFixed(1)}%（降速 4 倍後）`);
 await browser.close();
 site.close();

@@ -110,11 +110,15 @@ function create(name) {
   enter(code, name, 'create', '正在開房間');
 }
 
-function notice(what) {
+function notice(what, newer) {
   const { code } = room;
   const name = room.me.name;
   if (what === 'code-used') setTimeout(() => create(name));
-  else if (what === 'no-room') {
+  else if (what === 'version') {
+    quit();
+    showWait(newer ? '遊戲有新版本，請重新整理。' : '遊戲有新版本，但房間裡的人還在用舊的頁面。請大家都重新整理，再開一個新房間。', true);
+    $('wait-retry').textContent = '重新整理';
+  } else if (what === 'no-room') {
     storeFor(code).clear();
     quit();
     setUrl(null);
