@@ -233,7 +233,8 @@ export function createScene(stage, { view, player, nameOf, itemName, lift = 0.36
   }
   function openDoor(i, doors) {
     doorEls[i].classList.add('open');
-    sign(i, doors[i], 1180);
+    const s = sign(i, doors[i], 1180);
+    s.style.top = `${Math.min(1180, 1200 - s.offsetHeight / 2)}px`; // 底邊固定，兩行也不會壓到貓的名牌
   }
 
   return {

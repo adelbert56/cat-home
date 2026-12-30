@@ -215,14 +215,18 @@ export function mount(root, api) {
       say(mineIs ? `你和${nameOf(mineIs.a === v.me ? mineIs.b : mineIs.a)}在橋上遇到了` : '有貓在橋上遇到了', '準備猜拳，贏的人決定過橋或擋住。');
       faceOff(b.pairs);
       arena(b.pairs);
+      showFights(b.pairs);
       if (k) api.sound('taunt');
     } else if (b.kind === 'fists') {
       faceOff(b.fights);
       arena(b.fights);
       fight(b.fights, b.seconds, k, mine);
-      const f = b.fights.find((x) => x.a === v.me || x.b === v.me) ?? b.fights[0];
-      say(verdict(f), b.fights.length > 1 ? `同時有 ${b.fights.length} 組對決。` : '');
-      showFights(b.fights);
+      // 揭曉前不先寫出結果
+      say('出拳！', b.fights.length > 1 ? `同時有 ${b.fights.length} 組對決。` : '');
+      seconds(b.seconds * 0.55, k, () => {
+        say(verdict(b.fights.find(isMine) ?? b.fights[0]), b.fights.length > 1 ? `同時有 ${b.fights.length} 組對決。` : '');
+        showFights(b.fights);
+      }, mine);
     } else if (b.kind === 'cross') {
       b.pairs.forEach(({ g, a, b: c }) => [[a, 1, g + 1], [c, -1, g]].forEach(([id, f, to]) => {
         pose(id, 'walk');
@@ -614,7 +618,7 @@ export function mount(root, api) {
       askWho(others(), (to) => { speak({ k: ask.k, to }); update(v); }, { step: 'say' });
     } else if (ask.step === 'whisper') {
       const ids = others().filter(api.canWhisper);
-      say('要對誰說悄悄話？', '不會出現在別人的畫面上，可以說 1 句。');
+      say('要對誰說悄悄話？', '別人的畫面看不到，可說 1 句。');
       show({
         cols: ids.length > 4 ? 4 : 2, cls: 'who',
         buttons: ids.map((id) => ({ id, off, text: player(id).name, run: () => { ask = { step: 'what', to: id }; update(v); } })),

@@ -183,7 +183,7 @@ const full = (n, items) => async (c) => {
 
 const NAMES = ['阿凱', '小安', '名字很長的八個字', '米米', 'Alexande', '小雨', '阿哲'];
 // 每台裝置自己玩：等一段像真人的時間，再隨機按下可以按的按鈕。pace 是 [最短, 最長] 毫秒
-const auto = (p, seed, pace = [300, 1200]) => p.evaluate(([n, [lo, hi]]) => {
+const auto = (p, seed, pace = [300, 1200], meet = false) => p.evaluate(([n, [lo, hi], bridges]) => {
   let x = n * 7919 + 13;
   const rnd = (k) => { x = (x * 48271) % 2147483647; return x % k; };
   let key = '';
@@ -198,10 +198,10 @@ const auto = (p, seed, pace = [300, 1200]) => p.evaluate(([n, [lo, hi]]) => {
     if (!on.length && !big) return;
     if (key !== `${stage}${title}`) { key = `${stage}${title}`; at = Date.now() + (stage === 'duel' ? 500 + rnd(1500) : lo + rnd(hi - lo)); }
     if (Date.now() < at) return;
-    if (stage === 'act') { if (on.length && rnd(8)) on[rnd(on.length)].click(); document.querySelector('.panel .big:enabled')?.click(); return; }
+    if (stage === 'act') { const real = bridges ? on.filter((b) => b.dataset.id.startsWith('plank')) : []; if (real.length) real[rnd(real.length)].click(); else if (on.length && rnd(8)) on[rnd(on.length)].click(); document.querySelector('.panel .big:enabled')?.click(); return; }
     if (on.length && (rnd(4) || !big)) on[rnd(on.length)].click(); else big?.click();
   }, 150);
-}, [seed, pace]);
+}, [seed, pace, meet]);
 // 整場每 0.3 秒量一次場景裡的文字框：重疊、超出、放不下、蓋到貓臉，以及自己的貓在不在畫面內。
 // 正在移動時不量；連續兩次都有問題才算。
 const inspect = (p) => p.evaluate(() => {
@@ -255,7 +255,7 @@ const flaws = async (pages) => {
 const seat = async (c, n, items, sizes = SIZES, mode = 'wits') => {
   const host = await open(c, NAMES[0], { viewport: sizes[0], items, mode });
   const pages = [host];
-  for (let i = 1; i < n; i += 1) pages.push(await join(c, host.code, NAMES[i] ?? `旅客${i + 1}`, { viewport: sizes[i % sizes.length] }));
+  for (let i = 1; i < n; i += 1) pages.push(await join(c, host.code, NAMES[i] ?? `旅客${i + 1}`, { viewport: sizes[i % sizes.length], reducedMotion: n === 2 ? 'reduce' : 'no-preference' })); // 2 人場順便測減少動態
   await Promise.all(pages.map((p) => count(p, n)));
   return pages;
 };
@@ -280,7 +280,7 @@ const wits = (n, items, pace) => async (c) => {
   const startedAt = Math.floor(Date.now() / 1000) + 1;
   await pages[0].click('#begin');
   const t = Date.now();
-  await Promise.all(pages.map((p, i) => auto(p, i + 1, pace)));
+  await Promise.all(pages.map((p, i) => auto(p, i + 1, pace, n === 6))); // 6 人場要錄對決，所以盡量搭橋
   let over = false;
   const bad = [];
   const watch = async (p, i, name, ready, wait = 0, check = false) => {
@@ -306,7 +306,17 @@ const wits = (n, items, pace) => async (c) => {
     watch(p, i, '8對決觀戰', { has: '.watching .fighter.win' }, 100),
     watch(p, i, '9假橋', { text: '假橋' }, 700),
   ]);
-  await Promise.all(pages.map(doneCode));
+  // 錄一段 28 秒：從第一次對決前的亮招開始，中間按幾次嗆聲
+  const film = async () => {
+    await pages[0].waitForFunction(moment, { at: 'duel/show' }, { timeout: 200000, polling: 50 });
+    const reel = await pages[0].screencast.start({ path: `${SHOTS}/${label(0)}-錄影28秒.webm`, size: PHONE });
+    for (let i = 0; i < 7; i += 1) {
+      await pages[0].waitForTimeout(4000);
+      await pages[i % 2].evaluate((k) => document.querySelectorAll('.emotes button')[k].click(), i % 4);
+    }
+    await reel.dispose();
+  };
+  await Promise.all([...pages.map(doneCode), ...(SHOTS && n === 6 ? [film()] : [])]);
   over = true;
   console.log(`  ${n} 人：整場 ${((Date.now() - t) / 1000).toFixed(0)} 秒`);
   const got = await Promise.all(jobs);
@@ -398,7 +408,7 @@ const witsCases = {
     const pages = await seat(c, 4, ['洗碗', '休息'], [PHONE]);
     const [host, b, d, e] = pages;
     await host.click('#begin');
-    await Promise.all(pages.map((p, i) => auto(p, i + 1)));
+    await Promise.all(pages.map((p, i) => auto(p, i + 1, undefined, true)));
     await inStage(b, 'talk', 'talk');
     await b.reload();
     await auto(b, 21);
@@ -420,7 +430,7 @@ for (const stage of ['talk', 'duel']) {
     const pages = await seat(c, 4, ['洗碗', '休息'], [PHONE]);
     const [host, ...rest] = pages;
     await host.click('#begin');
-    await Promise.all(pages.map((p, i) => auto(p, i + 1)));
+    await Promise.all(pages.map((p, i) => auto(p, i + 1, undefined, true))); // 盡量搭橋，一定會有對決
     await inStage(host, stage, stage === 'talk' ? 'talk' : 'pick');
     await host.close();
     await rest[0].waitForFunction(() => document.getElementById('toast').textContent.includes('現在由你當房主'), null, { timeout: 25000 });
