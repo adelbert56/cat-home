@@ -88,6 +88,7 @@ export function localNet({ topic, id }) {
   let timer = 0;
   let on = null;
   let okAt = 0;
+  let closed = false;
   const ping = () => {
     bus.postMessage({ ping: id });
     seen.set(id, Date.now());
@@ -114,6 +115,13 @@ export function localNet({ topic, id }) {
     },
     send(msg) { bus.postMessage(msg); okAt = Date.now(); },
     lastOk: () => okAt,
-    close() { clearInterval(timer); removeEventListener('pagehide', bye); bye(); bus.close(); },
+    close() {
+      if (closed) return;
+      closed = true;
+      clearInterval(timer);
+      removeEventListener('pagehide', bye);
+      bye();
+      bus.close();
+    },
   };
 }

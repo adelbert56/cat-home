@@ -7,7 +7,7 @@ import { CODE_CHARS, MIN_PLAYERS, MAX_PLAYERS, cleanName, cleanCode, isCode } fr
 import { MAX_ITEMS, MIN_ITEMS } from './items.js';
 import { randomHex } from './hash.js';
 import { makeCipher } from './whisper.js';
-import { play as sound, setSound, soundOn } from './sound.js';
+import { onSound, play as sound, setMusic, setScene, setSfx, soundPrefs, soundState } from './sound.js';
 import { secureInt } from './fair.js';
 import { CATS, catImage, preload } from './games/cats/art.js';
 import qrcode from './vendor/qrcode-2.0.4.mjs';
@@ -32,6 +32,7 @@ let step = 1; // 房主設定項目走到第幾步
 let fresh = true; // 這次進來後還沒以房主身分看過設定
 let nagged = false; // 按過「下一步」但還有缺，才把所有缺的標出來
 let touched = new Set(); // 離開過的名稱欄位
+let arrived = new Map(); // 第一次看到每個人的時間
 let greeted = new Set(); // 已經跳出來過的貓
 let reached = 1; // 走過最遠的一步，走過且沒問題才打勾
 
@@ -87,6 +88,7 @@ async function enter(code, name, mode, note) {
   nagged = false;
   touched = new Set();
   greeted = new Set();
+  arrived = new Map();
   room.start();
   connectTimer = setTimeout(() => {
     if (room && !room.everUp) showWait('連不上連線服務。請檢查網路後再試一次。', true);
@@ -143,6 +145,8 @@ function show(id) {
   for (const s of ['home', 'wait', 'lobby', 'game']) $(s).hidden = s !== id;
   if (id !== 'lobby') for (const box of document.querySelectorAll('dialog[open]')) box.close();
   document.body.classList.toggle('playing', id === 'game');
+  if (id !== 'game') setScene('calm');
+  $('sound-hint').hidden = soundState() !== 'locked' || id === 'home';
 }
 
 function showWait(text, stuck = false) {
@@ -235,10 +239,24 @@ function renderLobby(s) {
   if ($('invite').nextElementSibling !== place) $('hall').insertBefore($('invite'), place);
 }
 
+const JOINING = 3000;
+function lateness(p, now) {
+  const gone = p.id !== room.me.id && !room.online.has(p.id);
+  const joining = gone && now - arrived.get(p.id) < JOINING;
+  return { away: gone && !joining, joining };
+}
+
 // 屋簷上的貓：每排 4 隻，沒到的位置留空。手機只多留到排滿，寬螢幕一次看到 12 個位置。
 function renderPeople(s) {
   const n = s.players.length;
-  const list = s.players.map((p) => ({ id: p.id, name: p.name, cat: p.cat, me: p.id === room.me.id, host: p.id === s.host, away: p.id !== room.me.id && !room.online.has(p.id) }));
+  // 名單比連線狀態早到一兩秒，剛加入的人先當作連線中，不急著說他斷線
+  const now = Date.now();
+  for (const p of s.players) {
+    if (arrived.has(p.id)) continue;
+    arrived.set(p.id, now);
+    setTimeout(() => { if (room?.s?.phase === 'lobby') render(); }, JOINING + 50);
+  }
+  const list = s.players.map((p) => ({ id: p.id, name: p.name, cat: p.cat, me: p.id === room.me.id, host: p.id === s.host, ...lateness(p, now) }));
   const box = $('people');
   const key = JSON.stringify([room.code, list]);
   if (box.dataset.key === key) return;
@@ -246,7 +264,7 @@ function renderPeople(s) {
   const focused = document.activeElement?.id === 'my-cat';
   const seats = Math.min(MAX_PLAYERS, Math.max(4, Math.ceil(n / 4) * 4));
   box.replaceChildren(...list.map((p) => {
-    const tags = [p.me && '你', p.host && '房主', p.away && '斷線中'].filter(Boolean).join('、');
+    const tags = [p.me && '你', p.host && '房主', p.away && '斷線中', p.joining && '連線中'].filter(Boolean).join('、');
     const kids = [node('img', { src: catImage(p.cat, 'cheer'), alt: CATS[p.cat][1] }), node('span', { className: 'who', textContent: p.name }),
       node('small', { textContent: p.me ? `${p.host ? '房主，' : ''}換貓` : tags })];
     const li = node('li', { className: `${p.away ? 'away' : ''} ${p.me ? 'me' : ''} ${greeted.has(p.id) ? '' : 'new'}` });
@@ -498,6 +516,8 @@ function renderGame(s) {
     view = { key: viewKey, ui: GAMES[s.game].mount($('stage'), api) };
   }
   const { phase } = s;
+  // 放話與對決最緊張，結果出來就放鬆
+  setScene(phase === 'done' || phase === 'void' ? 'calm' : ['talk', 'duel'].includes(room.result.board.stage) ? 'tense' : 'play');
   const final = phase === 'done' && !room.fault;
   $('result').hidden = !final;
   if (final) renderResult(s);
@@ -663,11 +683,36 @@ $('sit').addEventListener('click', () => { room.play(room.me.name); render(); })
 for (const id of ['again', 'void-again']) $(id).addEventListener('click', () => room.again());
 $('copy-link').addEventListener('click', () => copy(inviteLink(), '已複製邀請連結'));
 $('copy-awards').addEventListener('click', () => copy(awardsText(), '已複製名單與頒獎'));
+// 三種狀態：關著、開著但瀏覽器在等第一次點擊、真的有聲音。沒出聲就不能顯示成開啟。
 function drawSound() {
-  $('sound').setAttribute('aria-pressed', String(soundOn()));
-  $('sound').title = soundOn() ? '關閉音效' : '開啟音效';
+  const { music, sfx } = soundPrefs();
+  const state = soundState();
+  document.body.dataset.sound = state;
+  $('sound').setAttribute('aria-label', `聲音設定，${{ off: '目前關閉', locked: '點一下畫面就會開始', on: [music && '音樂', sfx && '音效'].filter(Boolean).join('與') + '開啟中' }[state]}`);
+  for (const b of $('sound-menu').querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.sound === 'music' ? music : sfx));
+  $('sound-hint').hidden = state !== 'locked' || !$('home').hidden;
+  const cue = !music ? '開音樂' : state === 'on' ? '音樂播放中，點這裡關掉' : '點一下畫面，音樂就開始';
+  if ($('music-cue').textContent !== cue) $('music-cue').querySelector('span').textContent = cue;
+  $('music-cue').classList.toggle('playing', music && state === 'on');
 }
-$('sound').addEventListener('click', () => { setSound(!soundOn()); drawSound(); setTimeout(() => sound('meow'), 80); });
+for (const b of $('sound-menu').querySelectorAll('button')) {
+  b.addEventListener('click', () => {
+    const { music, sfx } = soundPrefs();
+    if (b.dataset.sound === 'music') setMusic(!music);
+    else {
+      setSfx(!sfx);
+      setTimeout(() => sound('meow'), 80);
+    }
+  });
+}
+// 音樂本來就開著、只差一次點擊時，這一下是解鎖，不可以又把它關掉
+let lockedAt = -Infinity;
+for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { if (soundState() === 'locked') lockedAt = performance.now(); }, true);
+$('music-cue').addEventListener('click', () => {
+  if (!soundPrefs().music) setMusic(true);
+  else if (soundState() === 'on' && performance.now() - lockedAt > 1500) setMusic(false);
+});
+onSound(drawSound);
 drawSound();
 $('copy-result').addEventListener('click', () => copy(resultText(), '已複製名單'));
 

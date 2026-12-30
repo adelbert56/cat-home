@@ -391,8 +391,10 @@ const witsCases = {
     assert.equal(await host.locator('.emotes button:enabled').count(), 0);
     await b.waitForFunction(() => document.querySelector('.emo')?.textContent === '來啊', null, { timeout: 4000, polling: 50 });
     assert.equal(await watcher.locator('.emotes').isVisible(), false);
-    assert.equal(await host.getAttribute('#sound', 'aria-pressed'), 'false');
     await host.click('#sound');
+    assert.equal(await host.getAttribute('[data-sound=sfx]', 'aria-checked'), 'false');
+    await host.click('[data-sound=sfx]');
+    await host.keyboard.press('Escape');
     assert.equal(await host.evaluate(() => localStorage.getItem('ladderdraw:sound')), 'on');
     await Promise.all([...pages, watcher].map(doneCode));
     await flaws([...pages, watcher]);
@@ -612,6 +614,124 @@ const cases = {
     await p.waitForFunction(() => document.getElementById('wait-text').textContent.includes('請大家都重新整理'), null, { timeout: 8000 });
     assert.equal(await p.textContent('#wait-retry'), '重新整理');
     await shot(p, '版本提示-360');
+    assert.deepEqual(p.errors, []);
+  },
+
+  // 聲音：第一次來兩個都關；以前開著音效的人音樂也開，碰一下 1 秒內出聲；關閉、切分頁、情境切換；整場後節點不累積
+  async sound(c) {
+    const ctx = await browser.newContext({ viewport: PHONE, locale: 'zh-TW' });
+    c.push(ctx);
+    // 數每一個開始發聲又結束的聲音節點
+    await ctx.addInitScript(() => {
+      window.nodes = { started: 0, ended: 0 };
+      const { start } = AudioScheduledSourceNode.prototype;
+      for (const P of [AudioBufferSourceNode.prototype, OscillatorNode.prototype]) {
+        const real = P.start ?? start;
+        P.start = function go(...x) { window.nodes.started += 1; this.addEventListener('ended', () => { window.nodes.ended += 1; }); return real.apply(this, x); };
+      }
+    });
+    const first = await ctx.newPage();
+    await first.goto(`${site.url}?net=local`);
+    assert.equal(await first.textContent('#music-cue'), '開音樂');
+    assert.equal(await first.evaluate(() => document.body.dataset.sound), 'off');
+    await first.evaluate(() => localStorage.setItem('ladderdraw:sound', 'on'));
+    await first.close();
+
+    const p = await ctx.newPage();
+    p.errors = [];
+    p.on('pageerror', (e) => p.errors.push(String(e)));
+    await p.goto(`${site.url}?net=local`);
+    assert.equal(await p.evaluate(() => document.body.dataset.sound), 'locked');
+    assert.equal(await p.textContent('#music-cue'), '點一下畫面，音樂就開始');
+    await shot(p, '聲音-360-等點一下');
+    // 每 20 毫秒量一次總輸出的音量，留下時間序列
+    const meter = () => p.evaluate(async () => {
+      const { probe } = await import('./js/sound.js');
+      window.look = () => probe();
+      const hook = setInterval(() => {
+        const { ctx: a, mix } = probe();
+        if (!a) return;
+        clearInterval(hook);
+        const an = a.createAnalyser();
+        an.fftSize = 2048;
+        mix.connect(an);
+        const d = new Float32Array(2048);
+        window.levels = [];
+        setInterval(() => { an.getFloatTimeDomainData(d); window.levels.push([performance.now(), Math.max(...d.map(Math.abs))]); }, 20);
+      }, 5);
+    });
+    const loud = (from, to) => p.evaluate(([a, b]) => Math.max(0, ...window.levels.filter(([t]) => t >= a && t < b).map(([, x]) => x)), [from, to]);
+    const now = () => p.evaluate(() => performance.now());
+    await meter();
+    let t = await now();
+    await p.mouse.click(180, 5);
+    await p.waitForTimeout(1300);
+    const began = await p.evaluate((a) => window.levels.find(([x, v]) => x >= a && v > 0.01)?.[0] - a, t);
+    assert.ok(began < 1000, `${began}`);
+    assert.equal(await p.textContent('#music-cue'), '音樂播放中，點這裡關掉');
+    await p.waitForTimeout(3000);
+    const musicPeak = await loud(t, t + 4300);
+    // 關掉音樂
+    await p.click('#sound');
+    await shot(p, '聲音-360-選單');
+    t = await now();
+    await p.click('[data-sound=music]');
+    await p.waitForTimeout(1600);
+    const left = await loud(t + 1000, t + 1600);
+    assert.ok(left < 0.001, `關閉 1 秒後還有 ${left}`);
+    assert.equal((await p.evaluate(() => window.look().stats)).live, 0);
+    // 音樂關著時量每個音效
+    const sfx = {};
+    for (const name of ['meow', 'taunt', 'plank', 'crack', 'punch', 'door', 'tick', 'win']) {
+      t = await now();
+      await p.evaluate(async (x) => (await import('./js/sound.js')).play(x), name);
+      await p.waitForTimeout(700);
+      sfx[name] = +(await loud(t, t + 700)).toFixed(3);
+    }
+    await p.click('[data-sound=music]');
+    await p.keyboard.press('Escape');
+    // 切到別的分頁：時鐘停住，回來從同一個地方接著放
+    const hide = (on) => p.evaluate((x) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => x }); document.dispatchEvent(new Event('visibilitychange')); }, on);
+    await p.waitForTimeout(800);
+    await hide(true);
+    await p.waitForTimeout(300);
+    const [stop, at] = await p.evaluate(() => [window.look().ctx.state, window.look().ctx.currentTime]);
+    await p.waitForTimeout(700);
+    assert.deepEqual([stop, await p.evaluate(() => window.look().ctx.currentTime)], ['suspended', at]);
+    await hide(false);
+    t = await now();
+    await p.waitForTimeout(1000);
+    assert.ok(await loud(t, t + 1000) > 0.01);
+    const early = await p.evaluate(() => ({ ...window.nodes, ...window.look().stats }));
+
+    // 玩完一場鬥智，沿路看情境
+    await p.fill('#name', '甲');
+    await p.click('[data-act=create]');
+    await count(p, 1);
+    await fillItems(p, ['甲', '乙'], 'wits');
+    const q = await ctx.newPage();
+    await q.goto(`${site.url}?net=local&room=${await p.textContent('#big-code')}`);
+    await q.fill('#name', '乙');
+    await q.click('[data-act=invited]');
+    await Promise.all([count(p, 2), count(q, 2)]);
+    await p.click('#begin');
+    await Promise.all([auto(p, 1), auto(q, 2)]);
+    await p.evaluate(() => { window.heard = {}; window.most = 0; setInterval(() => { const { stats } = window.look(); const d = document.getElementById('stage').dataset; window.heard[`${d.stage}/${d.phase}`] = stats.scene; window.most = Math.max(window.most, stats.live); }, 100); });
+    await doneCode(p);
+    await p.waitForTimeout(4000);
+    const late = await p.evaluate(() => ({ ...window.nodes, ...window.look().stats, heard: window.heard, most: window.most }));
+    assert.equal(late.heard['talk/talk'], 'tense');
+    assert.equal(late.heard['act/pick'], 'play');
+    assert.equal(late.scene, 'calm');
+    const open = (x) => x.started - x.ended;
+    console.log(`  點一下後 ${Math.round(began)} 毫秒出聲；音樂峰值 ${musicPeak.toFixed(3)}，音效峰值 ${JSON.stringify(sfx)}；發聲中的節點：開局前 ${open(early)}、整場最多 ${late.most}、結束後 ${open(late)}（整場共 ${late.started} 個）`);
+    // 音樂在音效響起時會讓到四成，所以每個音效都要明顯蓋過它
+    Object.entries(sfx).forEach(([name, x]) => assert.ok(x > musicPeak * 0.4 * 1.4, `${name} ${x} 太小聲`));
+    assert.ok(open(late) <= 40 && late.most <= 60, JSON.stringify(late));
+    await p.click('#leave');
+    await p.click('#music-cue');
+    await p.waitForTimeout(1500);
+    assert.equal(open(await p.evaluate(() => window.nodes)), 0);
     assert.deepEqual(p.errors, []);
   },
 
