@@ -1,8 +1,8 @@
 // 房間狀態機。每台裝置都跑同一份：房主負責裁定階段與時間，其他人保存完整狀態、隨時可接手。
 // 不碰 DOM，也不認得 Supabase；網路、時鐘與儲存都由外面傳入，所以測試可以用假時鐘跑。
-import { randomHex } from './hash.js';
+import { canonical, randomHex } from './hash.js';
 import { MAX_ITEMS, MIN_ITEMS, blankItems, evenCounts, itemProblems } from './items.js';
-import { commitOf, keyHash, keyOk, keyTurns, lockHash, sealHash, secureInt, startChain, replay } from './fair.js';
+import { commitOf, keyHash, keyOk, keyTurns, lockHash, sealHash, secureInt, startChain, stepOf, replay, wishHash } from './fair.js';
 import { CATS, MAX_PLAYERS, MIN_PLAYERS, cleanName, nameKey, isMessage, isState } from './check.js';
 
 export const T = {
@@ -22,17 +22,18 @@ export const T = {
   // 免費方案每秒 100 則，1 則廣播給 12 人算 13 則，所以人越多間隔越長。
   pushEach: 80, // 每多一人，房主廣播間隔加這麼多
   slotEach: 190, // 自動送出的訊息照加入順序輪流，每人隔這麼久
+  handover: 5000, // 換房主後，出招與放話至少再給這麼久（只有 paced 的玩法）
   idle: 5000, // 還沒出招的人，多久後才先送出「未出招」的承諾；大多數人只需要送一次
   relay: 6000, // 公開階段多久後開始幫別人轉送
   lead: 800, // 揭曉後多久開始展示，讓各裝置同時開始
   noRoom: 5000,
 };
 
-const HOST_ONLY = new Set(['join', 'cat', 'leave', 'commit', 'ack']);
+const HOST_ONLY = new Set(['join', 'cat', 'leave', 'commit', 'talk', 'wish', 'ack']);
 
 export class Room {
-  constructor({ code, me, mode, net, games, gameId, store, now = Date.now, spread = Math.random, onChange = () => {}, onNotice = () => {} }) {
-    Object.assign(this, { code, me, mode, net, games, gameId, store, now, spread, onChange, onNotice });
+  constructor({ code, me, mode, net, games, gameId, store, cipher = null, now = Date.now, spread = Math.random, onChange = () => {}, onNotice = () => {} }) {
+    Object.assign(this, { code, me, mode, net, games, gameId, store, cipher, now, spread, onChange, onNotice });
     this.s = null;
     this.my = null; // 本局自己的秘密：每回合的亂數、招式與送出過的承諾
     this.online = new Set();
@@ -45,6 +46,10 @@ export class Room {
     this.takeAt = 0;
     this.sentAt = {};
     this.queue = [];
+    this.booked = new Set(); // 已經排進自己時段、還沒送出的訊息
+    this.bookedAt = 0;
+    this.heard = []; // 解得開的悄悄話 { round, turn, from, w }
+    this.tried = new Set();
     this.offlineSince = new Map();
     this.dirty = false;
     this.pushedAt = 0;
@@ -69,6 +74,7 @@ export class Room {
       this.compute();
     }
     this.lastHost = this.now();
+    this.listen();
     this.net.open({
       message: (m) => this.receive(m),
       presence: (ids) => { this.online = new Set(ids); this.onChange(); },
@@ -125,8 +131,9 @@ export class Room {
   begin() {
     const { s } = this;
     if (!this.isHost() || s.phase !== 'lobby' || s.players.length < MIN_PLAYERS || this.problems().length) return false;
-    s.game = this.gameId;
-    s.turns = this.games[s.game].turns(s.players.length);
+    s.turns = this.game().turns(s.players.length);
+    s.wishes = {};
+    this.result = replay(s, this.game());
     this.openTurn();
     return true;
   }
@@ -143,6 +150,49 @@ export class Room {
     return true;
   }
 
+  // 公開說話：done 之前可以改，每次都會讓大家看到。
+  talk(body, done) {
+    const my = this.mine();
+    if (!my || my.done || !this.canTalk()) return false;
+    if (body !== null && !this.game().validTalk(this.result.board, this.me.id, body)) return false;
+    Object.assign(my, { talk: body, done });
+    if (body !== null) my.said.push(canonical(body));
+    this.save(); // 先存再送，重新整理後不會重說，也驗得出有沒有被改
+    this.sentAt.talk = 0;
+    this.sync();
+    this.onChange();
+    return true;
+  }
+
+  whisperTo(id) { return !!this.cipher && !!this.result?.board.pubs?.[id] && id !== this.me.id; }
+  whisperContext(turn, from, to) { return canonical([this.s.room, this.s.round, turn, from, to]); }
+
+  // 說完了，並附上一句只有對方解得開的話。加密失敗就只送公開的部分，不能卡住。
+  async whisper(to, w) {
+    const my = this.mine();
+    if (!my || my.done || !this.canTalk() || !this.whisperTo(to)) return false;
+    const turn = this.turn();
+    const box = await this.cipher.seal(this.result.board.pubs[to], this.whisperContext(turn, this.me.id, to), w).catch(() => null);
+    if (this.closed || this.mine() !== my || my.done) return false;
+    if (box) my.whisper = { to, w };
+    return this.talk({ ...my.talk, ...(box ? { box } : {}) }, true);
+  }
+
+  // 願望只先送雜湊；w 是 -1 表示隨緣。
+  wish(w) {
+    const { s } = this;
+    const salt = randomHex(16);
+    if (!this.canTalk() || !this.mine() || this.mine().done) return false;
+    this.my.wish = { w, salt };
+    return this.talk({ h: wishHash({ room: s.room, round: s.round, id: this.me.id, w, salt }) }, true);
+  }
+
+  setGame(id) {
+    if (!this.isHost() || this.s.phase !== 'lobby' || !this.games[id] || this.s.game === id) return;
+    this.s.game = id;
+    this.touch();
+  }
+
   pickCat(cat) {
     if (!this.isPlayer() || this.s.phase !== 'lobby') return;
     const m = { t: 'cat', cat };
@@ -153,7 +203,7 @@ export class Room {
   again() {
     const { s } = this;
     if (!this.isHost() || s.phase !== 'done') return;
-    Object.assign(s, { round: s.round + 1, phase: 'lobby', at: this.now(), until: 0, log: [], digest: null });
+    Object.assign(s, { round: s.round + 1, phase: 'lobby', at: this.now(), until: 0, log: [], digest: null, wishes: {} });
     this.clearTurn();
     this.requota();
     this.touch(true);
@@ -167,11 +217,10 @@ export class Room {
   hostNow() { return this.isHost() ? this.now() : this.now() - this.offset; }
   hostToLocal(t) { return this.isHost() ? t : t + this.offset; }
   turn() { return this.s.log.length; }
-  canPlay() {
-    return !!this.s && this.s.phase === 'pick' && this.isPlayer() && !this.fault && this.hostNow() < this.s.until;
-  }
-
-  isKey() { return keyTurns(this.game(), this.s.turns).includes(this.turn()); }
+  step() { return stepOf(this.s, this.game(), this.turn(), this.result.board); }
+  open(phase) { return !!this.s && this.s.phase === phase && !this.fault && this.hostNow() < this.s.until; }
+  canPlay() { return this.open('pick') && this.step().actors.includes(this.me.id); }
+  canTalk() { return this.open('talk') && this.isPlayer(); }
 
   // 鎖定後才算得出來的封條；只有 reveal 階段有意義。
   chain() { return this.s.log.length ? this.result.chain : startChain(this.s); }
@@ -274,6 +323,7 @@ export class Room {
       this.offsetHost = null;
     }
     this.compute();
+    this.listen();
     this.noteReveals();
     this.save();
     this.sync();
@@ -294,6 +344,7 @@ export class Room {
     if (!s || !this.isPlayer() || s.phase === 'lobby') return null;
     if (this.my?.round !== s.round) this.my = { round: s.round, turns: [] };
     const turn = this.turn();
+    if (s.phase === 'talk') this.my.turns[turn] ??= { talk: null, said: [], done: false, whisper: null };
     if (s.phase === 'pick' && !this.my.turns[turn]) {
       const opening = !!this.game().opening && turn === 0;
       const my = { seed: this.my.keys?.[turn] ?? randomHex(32), moves: {}, commit: null, move: null, done: opening, sealed: null, seen: {} };
@@ -312,7 +363,7 @@ export class Room {
       this.my.keys[turn] = seed;
       return keyHash({ room: s.room, round: s.round, turn, id: this.me.id, seed });
     });
-    return { keys };
+    return this.game().whispers && this.cipher ? { keys, pub: this.cipher.pub } : { keys };
   }
 
   makeCommit(my, move) {
@@ -333,10 +384,17 @@ export class Room {
       if (s.phase === 'lobby' || !this.sentAt.join) this.repeat('join', () => ({ t: 'join', name: this.me.name }));
       return;
     }
+    this.tellWish();
     const my = this.mine();
     if (!my) return;
     const turn = this.turn();
-    if (s.phase === 'pick') {
+    if (s.phase === 'talk') {
+      const got = s.talk[id];
+      if (canonical(got ?? { body: null, done: false }) === canonical({ body: my.talk, done: my.done })) return;
+      this.repeat('talk', () => ({ t: 'talk', round: s.round, turn, body: my.talk, done: my.done }));
+    } else if (s.phase === 'pick') {
+      const step = this.step();
+      if (!step.actors.includes(id) || (!step.seeds && !my.done)) return;
       const early = !my.done && this.hostNow() < s.at + T.idle;
       if (early || (s.commits[id] === my.commit && (!my.done || s.placed.includes(id)))) return;
       this.repeat('commit', () => ({ t: 'commit', round: s.round, turn, commit: my.commit, placed: my.done }));
@@ -354,6 +412,37 @@ export class Room {
     if (s.phase === 'reveal') this.relay(my, turn);
   }
 
+  // 結果出來後公開自己許的願。這不影響結果，所以不擋流程。
+  tellWish() {
+    const { s, my } = this;
+    const id = this.me.id;
+    if (!this.result?.outcome || my?.round !== s.round || !my.wish || !this.result.board.wishes?.[id] || s.wishes[id]) return;
+    this.repeat('wish', () => ({ t: 'wish', round: s.round, ...my.wish }));
+  }
+  wishOk(id, { w, salt }) {
+    const { s } = this;
+    return !!this.result?.outcome && w < s.items.length && this.result.board.wishes?.[id] === wishHash({ room: s.room, round: s.round, id, w, salt });
+  }
+
+  // 試著解開別人的悄悄話；解不開就是說給別人聽的。
+  listen() {
+    const { s, cipher } = this;
+    const pubs = this.result?.board.pubs;
+    if (!cipher || !pubs || this.fault || !this.isPlayer()) return;
+    const now = Object.entries(s.phase === 'talk' ? s.talk : {}).map(([id, x]) => [s.log.length, id, x.body?.box]);
+    const past = s.log.flatMap((e, turn) => Object.entries(e.talk ?? {}).map(([id, body]) => [turn, id, body.box]));
+    for (const [turn, from, box] of [...past, ...now]) {
+      const key = `${s.round}/${turn}/${from}/${box}`;
+      if (!box || from === this.me.id || !pubs[from] || this.tried.has(key)) continue;
+      this.tried.add(key);
+      cipher.open(pubs[from], this.whisperContext(turn, from, this.me.id), box).then((w) => {
+        if (this.closed || w === null || !this.games[s.game].validWhisper?.(this.result?.board, w)) return;
+        this.heard = [...this.heard.filter((x) => x.round === s.round && !(x.turn === turn && x.from === from)), { round: s.round, turn, from, w }];
+        this.onChange();
+      });
+    }
+  }
+
   // 看過別人公開、房主卻還沒收錄的，幫忙轉送。內容對得上承諾才會被採用，所以誰轉送都一樣。
   relay(my, turn) {
     const { s } = this;
@@ -366,13 +455,19 @@ export class Room {
 
   repeat(key, build) {
     const now = this.now();
+    const { s } = this;
     if (this.sentAt[key] && now - this.sentAt[key] < T.resend) return;
+    if (this.booked.has(key)) return;
     this.sentAt[key] = now;
+    const paced = this.isPlayer() && s.phase !== 'lobby' && this.game().paced;
     if (this.isHost()) {
       const m = { ...build(), from: this.me.id };
-      if (m.t === 'reveal') { this.send(m); this.takeReveal(m); } else this.rule(m);
+      // paced 的玩法訊息多，房主自己的內容跟著下一次廣播出去就好。
+      if (m.t === 'reveal' && paced) this.takeReveal(m);
+      else if (m.t === 'reveal') { this.send(m); this.takeReveal(m); } else this.rule(m);
       return;
     }
+    if (paced) { this.book(key, build, now); return; }
     // 使用者剛按下的招式立刻送，其他自動送出的錯開。內容在送出當下才組，舊的不會蓋掉新的。
     const quick = key === 'join' || (key === 'commit' && this.mine().done && !(this.game().opening && this.turn() === 0));
     if (quick) { this.send(build()); return; }
@@ -381,6 +476,25 @@ export class Room {
     this.sentAt[key] = now + wait;
     this.later(wait, () => {
       if (key !== 'commit' || !this.s.placed.includes(this.me.id)) this.send(build());
+    });
+  }
+
+  // 每個人在共同時鐘上輪流有自己的時段，大家同時按也不會撞在同一秒。
+  book(key, build, now) {
+    const { s } = this;
+    const order = s.phase === 'pick' ? this.step().actors : s.players.map((p) => p.id);
+    const cycle = order.length * T.slotEach;
+    const slot = Math.max(0, order.indexOf(this.me.id)) * T.slotEach;
+    let at = now + ((slot - (this.hostNow() % cycle)) + cycle) % cycle;
+    while (at < this.bookedAt + cycle - T.slotEach / 2) at += cycle;
+    this.bookedAt = at;
+    this.booked.add(key);
+    const [phase, turn] = [s.phase, this.turn()];
+    this.later(at - now, () => {
+      this.booked.delete(key);
+      this.sentAt[key] = this.now();
+      if (this.s.phase === phase && this.turn() === turn) this.send(build());
+      else this.sentAt[key] = 0;
     });
   }
 
@@ -420,6 +534,7 @@ export class Room {
       this.result = replay(s, this.game());
       if (s.digest !== null && s.digest !== this.result.digest) throw new Error('digest');
       if (this.my?.round === s.round) this.checkMine();
+      if (Object.entries(s.wishes).some(([id, x]) => !this.wishOk(id, x))) throw new Error('bad-wish');
     } catch (e) {
       this.fail(e.code ?? e.message);
     }
@@ -429,6 +544,11 @@ export class Room {
     this.s.log.forEach((entry, turn) => {
       const my = this.my.turns[turn];
       if (!my) return;
+      if (entry.talk) {
+        const told = entry.talk[this.me.id];
+        if (told && !my.said?.includes(canonical(told))) throw new Error('my-talk');
+        return;
+      }
       const mine = entry.commits[this.me.id];
       if (mine && !(mine in my.moves)) throw new Error('my-commit');
       if (my.sealed && my.sealed !== this.result.turns[turn].seal) throw new Error('seal-changed');
@@ -466,8 +586,18 @@ export class Room {
       if (index > -1 && s.phase === 'lobby') this.drop([m.from]);
     } else if (index === -1 || m.round !== s.round) {
       // 不是本局玩家，或是上一局的舊訊息
+    } else if (m.t === 'talk') {
+      if (s.phase !== 'talk' || m.turn !== this.turn() || s.talk[m.from]?.done) return;
+      if (m.body !== null && !this.game().validTalk(this.result.board, m.from, m.body)) return;
+      s.talk[m.from] = { body: m.body, done: m.done };
+      this.touch();
+      this.listen();
+    } else if (m.t === 'wish') {
+      if (s.wishes[m.from] || !this.wishOk(m.from, m)) return;
+      s.wishes[m.from] = { w: m.w, salt: m.salt };
+      this.touch();
     } else if (m.t === 'commit') {
-      if (s.phase !== 'pick' || m.turn !== this.turn()) return;
+      if (s.phase !== 'pick' || m.turn !== this.turn() || !this.step().actors.includes(m.from)) return;
       s.commits[m.from] = m.commit;
       s.placed = s.placed.filter((id) => id !== m.from);
       if (m.placed) s.placed.push(m.from);
@@ -498,13 +628,13 @@ export class Room {
   }
 
   clearTurn() {
-    Object.assign(this.s, { commits: {}, placed: [], acks: [], contributors: null, reveals: {} });
+    Object.assign(this.s, { commits: {}, placed: [], acks: [], contributors: null, reveals: {}, talk: {} });
   }
 
   openTurn() {
     const now = this.now();
     this.clearTurn();
-    Object.assign(this.s, { phase: 'pick', at: now, until: now + this.games[this.s.game].pickMs(this.turn()) });
+    Object.assign(this.s, { phase: this.step().open ? 'talk' : 'pick', at: now, until: now + this.game().pickMs(this.turn(), this.result.board) });
     this.touch(true);
   }
 
@@ -539,45 +669,74 @@ export class Room {
       }
       const gone = players.filter((id) => now - (this.offlineSince.get(id) ?? now) > T.prune);
       if (gone.length) this.drop(gone);
-    } else if (s.phase === 'pick') {
-      if (here.every((id) => s.placed.includes(id)) && s.until > now + T.earlyLock) {
+    } else if (s.phase === 'talk') {
+      const all = here.every((id) => s.talk[id]?.done);
+      if (all && s.until > now + T.earlyLock) {
         s.until = now + T.earlyLock;
         this.touch();
       }
-      const all = here.every((id) => s.placed.includes(id));
-      if (now >= s.until + (all ? 0 : T.lockGrace)) this.closePicks(here);
+      if (now >= s.until + (all ? 0 : this.grace())) this.closeTalk();
+    } else if (s.phase === 'pick') {
+      const { actors } = this.step();
+      const due = here.filter((id) => actors.includes(id));
+      if (due.every((id) => s.placed.includes(id)) && s.until > now + T.earlyLock) {
+        s.until = now + T.earlyLock;
+        this.touch();
+      }
+      const all = due.every((id) => s.placed.includes(id));
+      if (now >= s.until + (all ? 0 : this.grace())) this.closePicks(due);
     } else if (s.phase === 'seal') {
       const all = here.every((id) => s.acks.includes(id) || !s.commits[id]);
-      const enough = s.acks.length >= 2 && (all || now >= s.until);
+      const { seeds } = this.step(); // 要靠亂數決定獎項時，至少等到 2 個人
+      const enough = (s.acks.length >= 2 || !seeds) && (all || now >= s.until);
       if (enough || (s.acks.length === 1 && now >= s.at + T.soloWait)) {
         s.contributors = [...s.acks];
         this.phase('reveal', T.revealWait);
       }
     } else if (s.phase === 'reveal') {
       const missing = s.contributors.filter((id) => !s.reveals[id]);
-      if (missing.length === 0 || (now >= s.until && missing.length < s.contributors.length)) this.closeTurn(missing);
+      if (missing.length === 0 || (now >= s.until && (missing.length < s.contributors.length || !this.step().seeds))) this.closeTurn(missing);
     } else if (s.phase === 'show' && now >= s.until) {
-      if (s.log.length < s.turns) this.openTurn();
+      if (!this.result.outcome) this.openTurn();
       else this.phase('done', 0);
     }
   }
 
+  // 最後一刻才按的人，訊息要等自己的時段才送出，所以多等一輪。
+  grace() {
+    if (!this.game().paced) return T.lockGrace;
+    return T.lockGrace + (this.s.phase === 'pick' ? this.step().actors.length : this.s.players.length) * T.slotEach;
+  }
+
   // 決定獎項的回合先等大家回報，確定誰會公開亂數；其他回合只有招式要公開，直接亮招比較快。
   closePicks(here) {
-    if (this.isKey()) { this.phase('seal', T.ackWait); return; }
     const { s } = this;
+    const { strict, seeds } = this.step();
+    if (strict && (seeds || Object.keys(s.commits).length)) { this.phase('seal', T.ackWait); return; }
     s.contributors = here.filter((id) => s.commits[id]);
     this.phase('reveal', T.moveWait);
   }
 
-  closeTurn(missing) {
+  record(entry) {
     const { s } = this;
-    s.log.push({ commits: s.commits, contributors: s.contributors, reveals: s.reveals, missing });
+    s.log.push(entry);
     this.clearTurn();
     s.digest = null;
     this.compute();
-    if (this.fault) return;
+    if (this.fault) return false;
     s.digest = this.result.digest;
+    return true;
+  }
+
+  // 說話的回合沒有要演的，說完直接進下一段。
+  closeTalk() {
+    const talk = Object.fromEntries(Object.entries(this.s.talk).filter(([, x]) => x.body).map(([id, x]) => [id, x.body]));
+    if (this.record({ talk })) this.openTurn();
+  }
+
+  closeTurn(missing) {
+    const { s } = this;
+    if (!this.record({ commits: s.commits, contributors: s.contributors, reveals: s.reveals, missing })) return;
     const at = this.now() + T.lead;
     Object.assign(s, { phase: 'show', at, until: at + this.game().showMs(this.result.board) });
     this.touch(true);
@@ -613,6 +772,7 @@ export class Room {
     s.at += shift;
     s.until += shift;
     if (s.phase === 'seal' || s.phase === 'reveal') s.until = Math.max(s.until, now + 5000);
+    if (this.game().paced && (s.phase === 'pick' || s.phase === 'talk')) s.until = Math.max(s.until, now + T.handover);
     this.offset = 0;
     this.offsetHost = null;
     this.offlineSince.clear();
@@ -665,16 +825,16 @@ export class Room {
   found(now) {
     this.mode = 'join';
     this.s = {
-      v: 1, room: this.code, epoch: 1, rev: 1, host: this.me.id, round: 1, phase: 'lobby',
+      v: 2, room: this.code, epoch: 1, rev: 1, host: this.me.id, round: 1, phase: 'lobby',
       players: [{ id: this.me.id, name: cleanName(this.me.name), cat: this.freeCat() }], items: blankItems(1), custom: false,
       game: this.gameId, turns: 1, at: now, until: 0,
-      commits: {}, placed: [], acks: [], contributors: null, reveals: {}, log: [], digest: null,
+      commits: {}, placed: [], acks: [], contributors: null, reveals: {}, talk: {}, wishes: {}, log: [], digest: null,
     };
     this.touch(true);
   }
 
   save() {
     if (this.closed || !this.s) return;
-    this.store?.save({ s: this.s, my: this.my, offset: this.offset, mode: this.mode, fault: this.fault, setup: this.setup, name: this.me.name });
+    this.store?.save({ s: this.s, my: this.my, offset: this.offset, mode: this.mode, fault: this.fault, setup: this.setup, name: this.me.name, box: this.cipher?.jwk });
   }
 }

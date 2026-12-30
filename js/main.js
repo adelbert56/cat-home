@@ -6,6 +6,7 @@ import { GAMES, DEFAULT_GAME } from './games/index.js';
 import { CODE_CHARS, MIN_PLAYERS, MAX_PLAYERS, cleanName, cleanCode, isCode } from './check.js';
 import { MAX_ITEMS, MIN_ITEMS } from './items.js';
 import { randomHex } from './hash.js';
+import { makeCipher } from './whisper.js';
 import { secureInt } from './fair.js';
 import { CATS, catImage, preload } from './games/cats/art.js';
 import qrcode from './vendor/qrcode-2.0.4.mjs';
@@ -21,6 +22,7 @@ const KEEP = 6 * 3600 * 1000;
 const disk = LOCAL ? sessionStorage : localStorage;
 
 let room = null;
+let entering = 0; // 準備進房途中又改去別的地方，就放棄前一次
 let view = null; // 目前掛著的遊戲畫面
 let connectTimer = 0;
 let unlockTab = null;
@@ -63,12 +65,16 @@ async function enter(code, name, mode, note) {
   quit();
   showWait(note);
   if (!(await lockTab(code))) { showWait('這個房間已經在另一個分頁開著，請回到那個分頁。', true); return; }
-  const id = readSave(code)?.id ?? randomHex(8);
+  const saved = readSave(code);
+  const id = saved?.id ?? randomHex(8);
+  const mark = entering += 1;
+  const cipher = await makeCipher(saved?.data?.box).catch(() => null); // 做不出金鑰就只是不能說悄悄話
+  if (mark !== entering) return;
   const topic = `${TOPIC_PREFIX}${code}`;
   const net = LOCAL ? localNet({ topic, id })
     : supabaseNet({ createClient: window.supabase.createClient, url: SUPABASE_URL, key: SUPABASE_KEY, topic, id });
   room = new Room({
-    code, me: { id, name }, mode, net, games: GAMES, gameId: DEFAULT_GAME, store: storeFor(code, id), onChange: render, onNotice: notice,
+    code, me: { id, name }, mode, net, games: GAMES, gameId: DEFAULT_GAME, store: storeFor(code, id), cipher, onChange: render, onNotice: notice,
   });
   step = 1;
   reached = 1;
@@ -80,6 +86,7 @@ async function enter(code, name, mode, note) {
 }
 
 function quit() {
+  entering += 1;
   clearTimeout(connectTimer);
   room?.close();
   room = null;
@@ -165,6 +172,8 @@ const FAULTS = {
   'my-commit': '你送出的內容被換掉了。',
   'bad-reveal': '有人公開的內容和先前的承諾不同。',
   'bad-key': '有人換掉了開局時承諾的亂數。',
+  'my-talk': '你說過的話被換掉了。',
+  'bad-wish': '有人公開的願望和先前的承諾不同。',
   'setup-changed': '開始之後，名單或抽籤項目被改過。',
   digest: '房主公布的結果和這台裝置算的不同。',
 };
@@ -240,6 +249,16 @@ function renderSetup(s, host, n) {
   $('guest-setup').hidden = host;
   const filled = s.items.filter((x) => x.name);
   $('guest-title').textContent = problems.length ? '房主正在設定這次要抽什麼' : '這次要抽的項目';
+  $('mode-view').textContent = GAMES[s.game] ? `${GAMES[s.game].label}：${GAMES[s.game].about}` : '';
+  $('mode-view').hidden = host;
+  if (!$('modes').querySelector('input')) {
+    $('modes').append(...Object.entries(GAMES).map(([id, g]) => {
+      const input = node('input', { type: 'radio', name: 'mode', value: id });
+      input.addEventListener('change', () => room.setGame(id));
+      return node('label', {}, input, node('strong', { textContent: g.label }), node('span', { textContent: g.about }));
+    }));
+  }
+  for (const input of $('modes').querySelectorAll('input')) input.checked = input.value === s.game;
   $('items-view').hidden = host && step !== 3;
   $('items-view').replaceChildren(...s.items.flatMap((x, i) => (x.name
     ? [node('li', { className: `item${i}`, textContent: `${x.name}　${x.count} 人` })] : [])));
@@ -406,7 +425,11 @@ function renderGame(s) {
   const viewKey = `${room.code}/${s.round}/${s.game}`;
   if (view?.key !== viewKey) {
     unmount();
-    const api = { play: (m) => room.move(m), result: $('result'), home: $('result-home') };
+    const api = {
+      play: (m) => room.move(m), talk: (body, done) => room.talk(body, done), wish: (w) => room.wish(w),
+      whisper: (to, w) => room.whisper(to, w), canWhisper: (id) => room.whisperTo(id),
+      result: $('result'), home: $('result-home'),
+    };
     view = { key: viewKey, ui: GAMES[s.game].mount($('stage'), api) };
   }
   const { phase } = s;
@@ -415,12 +438,14 @@ function renderGame(s) {
   if (final) renderResult(s);
   // 驗算失敗就停在原地，不演出也不顯示獎項
   if (room.fault) return;
-  const mine = phase === 'pick' ? room.mine() : null;
+  const mine = phase === 'pick' || phase === 'talk' ? room.mine() : null;
   const slow = phase === 'reveal' && room.hostNow() - s.at > 3500;
   view.ui.update({
     phase, round: s.round, turn: s.log.length, board: room.result.board, players: s.players, me: room.me.id,
-    items: s.items, placed: s.placed, myMove: mine?.move ?? null, done: mine?.done ?? false, canPlay: room.canPlay(),
+    items: s.items, placed: phase === 'talk' ? s.players.map((p) => p.id).filter((id) => s.talk[id]?.done) : s.placed, myMove: mine?.move ?? null, done: mine?.done ?? false, canPlay: room.canPlay(),
     at: s.at, until: s.until, now: () => room.hostNow(), outcome: room.result.outcome,
+    talk: s.talk, wishes: s.wishes, heard: room.heard.filter((x) => x.round === s.round), canTalk: room.canTalk(),
+    myTalk: mine?.talk ?? null, myWhisper: mine?.whisper ?? null, myWish: room.my?.round === s.round ? room.my.wish?.w ?? null : null,
     missing: room.result.turns.at(-1)?.missing ?? [],
     waiting: slow ? s.players.filter((p) => s.contributors.includes(p.id) && !s.reveals[p.id]).map((p) => p.name) : [],
   });
@@ -440,10 +465,23 @@ function renderResult(s) {
     }))))));
   $('forfeit').hidden = outcome.forfeits.length === 0;
   $('forfeit').textContent = forfeitText(s);
-  const solo = s.log.some((e) => Object.keys(e.reveals).length < 2);
+  const solo = room.result.turns.some((t) => t.thin);
+  renderWishes(s);
   $('verified').textContent = `這台裝置已驗算。驗算碼 ${digest.slice(0, 6).toUpperCase()}，每個人看到的應該一樣。${
     solo ? '注意：有回合只有 1 台裝置提供亂數，公平性較低。' : ''}`;
   $('again').hidden = !room.isHost();
+}
+
+// 願望只有賽後公開才看得到；沒公開的人不列。
+function renderWishes(s) {
+  const { prizes } = room.result.outcome;
+  const list = s.players.filter((p) => s.wishes[p.id]?.w >= 0);
+  $('wishes').hidden = list.length === 0;
+  $('wish-list').replaceChildren(...list.map((p) => {
+    const { w } = s.wishes[p.id];
+    const ok = prizes[p.id] === w;
+    return node('li', { className: ok ? 'ok' : '' }, node('b', { textContent: p.id === room.me.id ? `${p.name}（你）` : p.name }), `想要「${s.items[w].name}」，${ok ? '如願' : '落空'}`);
+  }));
 }
 
 function forfeitText(s) {
@@ -521,7 +559,7 @@ setInterval(() => {
   room?.tick();
 }, 200);
 // 逾時後要更新按鈕狀態與等待名單，就算沒有新訊息也要重畫。
-setInterval(() => { if (room?.s && ['pick', 'reveal'].includes(room.s.phase)) render(); }, 1000);
+setInterval(() => { if (room?.s && ['pick', 'talk', 'reveal'].includes(room.s.phase)) render(); }, 1000);
 
 // ---- 開場 ----
 

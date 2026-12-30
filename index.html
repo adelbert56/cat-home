@@ -14,6 +14,7 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/cats.css">
+<link rel="stylesheet" href="css/wits.css">
 <script defer src="js/vendor/supabase-2.121.0.js"></script>
 <script type="module" src="js/main.js"></script>
 </head>
@@ -27,7 +28,7 @@
 <main>
   <section id="home" hidden>
     <div class="roof" aria-hidden="true"><img src="assets/cats/tuxedo-climb.webp" alt=""><img src="assets/cats/orange-climb.webp" alt=""><img src="assets/cats/stripe-climb.webp" alt=""></div>
-    <p class="intro">每人一隻貓，5 層樓偷偷搭橋、拆橋、丟魚乾，走到哪扇門就抽到哪一項。</p>
+    <p class="intro">每人一隻貓，走 5 層樓回家。偷偷搭橋、拆橋、丟魚乾，開獎後還能放話騙人，走到哪扇門就抽到哪一項。</p>
     <form id="form" novalidate>
       <label for="name">你的暱稱</label>
       <input id="name" name="name" autocomplete="nickname" maxlength="32" placeholder="最多 8 個字" aria-describedby="error">
@@ -85,12 +86,14 @@
             </div>
           </div>
           <div data-panel="3">
-            <h2>等大家到齊就開始</h2>
+            <h2>選玩法，等大家到齊就開始</h2>
+            <fieldset id="modes" class="modes"><legend class="sr">玩法</legend></fieldset>
             <p class="note">開始後就不能再加入，只能觀看，項目也不能再改。</p>
           </div>
         </div>
         <div id="guest-setup">
           <h2 id="guest-title" role="status"></h2>
+          <p id="mode-view" class="note"></p>
         </div>
         <ul id="items-view" class="items-view"></ul>
         <div id="host-begin">
@@ -122,6 +125,10 @@
     <div id="result-home" hidden>
       <div id="result" hidden>
         <div class="lists" id="lists"></div>
+        <section id="wishes" class="wishes" hidden>
+          <h2>當初許的願</h2>
+          <ul id="wish-list"></ul>
+        </section>
         <p id="forfeit" class="note" hidden></p>
         <div class="row">
           <button id="copy-result" type="button">複製名單</button>

@@ -1,0 +1,77 @@
+/* 鬥智模式。沿用 cats.css 的顏色與元件，這裡只放多出來的部分。 */
+.cats.wits:not([data-phase="done"]) { height: calc(100dvh - 4.1rem); }
+.wits .bar { display: flex; align-items: center; gap: .75rem; margin-bottom: 4px; }
+.wits .dots { flex: 1; margin: 0; }
+.chip { font-size: .95rem; line-height: 1.5; color: #14213f; background: #f3b62b; border-radius: 5px; padding: 0 .5rem; white-space: nowrap; }
+.wits[data-act="fast"] .chip { background: #9fe0c4; }
+.wits[data-act="last"] .chip { background: #d9402f; color: #fff; }
+.wits .head { min-height: 4.6rem; }
+.wits .panel { min-height: 13.2rem; display: flex; flex-direction: column; }
+.wits .panel .big { margin-top: auto; }
+
+.strip { list-style: none; padding: 0; display: grid; gap: 3px; margin: 2px 0 8px; }
+.strip li { display: grid; place-items: center; align-content: center; height: 2.7rem; border-radius: 4px; font-size: .8rem; font-weight: 700; line-height: 1.15; text-align: center; overflow: hidden; overflow-wrap: anywhere; }
+.strip li[class*="item"] { color: #14213f; }
+.strip li:not([class*="item"]) { background: #38486f; }
+.strip.tight li { font-size: .7rem; line-height: 1.1; }
+.strip.many { gap: 2px; }
+.strip.many li { height: 3.4rem; }
+.strip li.here { outline: 3px solid #d9402f; outline-offset: -2px; }
+.strip li.aim-door { outline: 3px dashed #14213f; outline-offset: -3px; box-shadow: 0 0 0 2px #fff6df; }
+
+.asks { display: grid; gap: 7px; margin-bottom: 8px; }
+.cols2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cols3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cols4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.asks button { border: 0; min-height: 2.9rem; padding: 4px 6px; border-radius: 10px; background: #fff6df; color: #14213f; font-size: .98rem; line-height: 1.22; box-shadow: 0 4px 0 #0b1428; white-space: pre-line; overflow-wrap: anywhere; display: grid; place-items: center; align-content: center; gap: 2px; }
+.asks.cols4:not(.who) button { min-height: 4.15rem; font-size: .84rem; padding: 3px 1px; }
+.asks.who.cols4 button { font-size: .86rem; padding: 2px; }
+.asks button img { height: 21px; max-width: 48px; object-fit: contain; }
+.asks button.fake img { opacity: .55; outline: 2px dashed #14213f; outline-offset: 1px; }
+.asks button.on { background: #f3b62b; }
+.asks button:disabled { opacity: .38; }
+.asks button.on:disabled { opacity: 1; }
+.asks button:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 #0b1428; }
+.asks.wish button { min-height: 4rem; font-size: 1.05rem; }
+.asks.wish button.item0 { background: #f3b62b; } .asks.wish button.item1 { background: #9fe0c4; } .asks.wish button.item2 { background: #ff9f8a; }
+.asks.wish button.item3 { background: #9cc9ff; } .asks.wish button.item4 { background: #d3b5ff; } .asks.wish button.item5 { background: #d4e46a; }
+.asks.wish button.on { outline: 4px solid #fff6df; }
+.asks.duel button { min-height: 5.4rem; font-size: .98rem; }
+.asks.duel button span::first-line { font-size: 1.5rem; font-weight: 900; }
+.asks.duel button.pass { background: #9fe0c4; }
+.asks.duel button.block { background: #ff9f8a; }
+.asks.duel button.on { outline: 4px solid #fff6df; }
+.moves.fights, .moves.said { grid-template-columns: 1fr; }
+.moves.fights { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); }
+.moves.said li { font-size: .95rem; }
+
+.letters { position: absolute; inset: auto 6px 6px; z-index: 9; display: grid; gap: 4px; max-height: 60%; overflow: auto; }
+.letters li { background: #fff6df; color: #14213f; border-left: 6px solid #d9402f; border-radius: 6px; padding: 3px 8px; font-size: .95rem; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; animation: pop .3s; }
+
+.claim { position: absolute; top: 74px; transform: translateX(-50%); width: max-content; max-width: 176px; background: #fff; color: #14213f; border: 4px solid #14213f; border-radius: 18px; padding: 5px 10px; font-size: 33px; line-height: 1.1; font-weight: 800; text-align: center; overflow-wrap: anywhere; z-index: 5; }
+.claim.small { font-size: 27px; padding: 4px 6px; }
+.stamp { position: absolute; top: 20px; z-index: 8; width: max-content; font-size: 37px; line-height: 1; font-weight: 900; padding: 8px 8px; border: 6px solid; border-radius: 8px; background: #fff6df; transform: translateX(-50%) rotate(-10deg); animation: stamp .3s; }
+.stamp.lie { color: #c3271a; }
+.stamp.ok { color: #1c7a55; }
+@keyframes stamp { from { scale: 2.4; opacity: 0; } }
+.fist { position: absolute; top: -150px; left: 0; transform: translateX(-50%); z-index: 9; background: #fff6df; color: #14213f; border-radius: 14px; font-size: 46px; line-height: 1; font-weight: 900; padding: 10px 12px; white-space: nowrap; box-shadow: 4px 6px 0 #0006; animation: pop .3s; }
+.fist.win { background: #f3b62b; }
+.wits .say.two { width: 176px; border-radius: 52px; grid-template-columns: 1fr 1fr; padding: 0 10px; }
+.wits .say.two.flip { left: -220px; }
+.wits .say div { position: relative; display: grid; place-items: center; }
+.wits .say b { bottom: -34px; }
+.wits .say.two img { max-width: 66px; }
+.door.shake { animation: shake .16s infinite alternate; }
+@keyframes shake { from { transform: translateX(-5px); } to { transform: translateX(5px); } }
+
+@media (min-width: 820px) {
+  .wits .side { align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
+  .wits .panel { min-height: 19rem; flex: none; }
+  .wits .head { min-height: 6.6rem; }
+  .asks.cols4:not(.who) button { min-height: 5rem; font-size: .95rem; }
+  .asks button { min-height: 3.4rem; }
+  .asks button img { height: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stamp, .fist, .letters li, .door.shake { animation: none; }
+}

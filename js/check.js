@@ -5,7 +5,7 @@ import { isItems, itemProblems } from './items.js';
 export { cleanName, nameKey };
 export const MAX_PLAYERS = 12;
 export const MIN_PLAYERS = 2;
-export const MAX_TURNS = 10;
+export const MAX_TURNS = 16;
 export const CATS = 12;
 export const CODE_CHARS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const MOVE_MAX = 400;
@@ -26,14 +26,19 @@ const isName = (x) => typeof x === 'string' && x.length > 0 && cleanName(x) === 
 export const cleanCode = (raw) => String(raw ?? '').normalize('NFKC').toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 4);
 export const isCode = (x) => typeof x === 'string' && x.length === 4 && [...x].every((c) => CODE_CHARS.includes(c));
 
-const PHASES = ['lobby', 'pick', 'seal', 'reveal', 'show', 'done'];
+const PHASES = ['lobby', 'talk', 'pick', 'seal', 'reveal', 'show', 'done'];
+
+const isBody = (x) => isObj(x) && isMove(x);
+const isTalk = (x) => isObj(x) && typeof x.done === 'boolean' && (x.body === null || isBody(x.body));
+const isWish = (x) => isObj(x) && isInt(x.w, -1, 5) && typeof x.salt === 'string' && /^[0-9a-f]{32}$/.test(x.salt);
 
 function isLogEntry(e) {
+  if (isObj(e) && Object.hasOwn(e, 'talk')) return Object.keys(e).length === 1 && isMap(e.talk, isBody);
   return isObj(e) && isMap(e.commits, isHash) && isIds(e.contributors) && isMap(e.reveals, isReveal) && isIds(e.missing);
 }
 
 export function isState(s) {
-  if (!isObj(s) || s.v !== 1 || !isCode(s.room) || !isId(s.host) || !PHASES.includes(s.phase)) return false;
+  if (!isObj(s) || s.v !== 2 || !isCode(s.room) || !isId(s.host) || !PHASES.includes(s.phase)) return false;
   if (!isInt(s.epoch, 1, 1e6) || !isInt(s.rev, 1, 1e9) || !isInt(s.round, 1, 1e6)) return false;
   if (!Array.isArray(s.players) || s.players.length < 1 || s.players.length > MAX_PLAYERS) return false;
   if (!s.players.every((p) => isObj(p) && isId(p.id) && isName(p.name) && isInt(p.cat, 0, CATS - 1))) return false;
@@ -47,7 +52,7 @@ export function isState(s) {
   if (!isTime(s.at) || !isTime(s.until)) return false;
   if (!isMap(s.commits, isHash) || !isIds(s.placed) || !isIds(s.acks)) return false;
   if (s.contributors !== null && !isIds(s.contributors)) return false;
-  if (!isMap(s.reveals, isReveal)) return false;
+  if (!isMap(s.reveals, isReveal) || !isMap(s.talk, isTalk) || !isMap(s.wishes, isWish)) return false;
   if (!Array.isArray(s.log) || s.log.length > s.turns || !s.log.every(isLogEntry)) return false;
   return s.digest === null || isHash(s.digest);
 }
@@ -61,6 +66,8 @@ const BODY = {
   leave: () => true,
   cat: (m) => isInt(m.cat, 0, CATS - 1),
   commit: (m) => isInt(m.round, 1, 1e6) && isInt(m.turn, 0, MAX_TURNS) && isHash(m.commit) && typeof m.placed === 'boolean',
+  talk: (m) => isInt(m.round, 1, 1e6) && isInt(m.turn, 0, MAX_TURNS) && isTalk(m),
+  wish: (m) => isInt(m.round, 1, 1e6) && isWish(m),
   ack: (m) => isInt(m.round, 1, 1e6) && isHash(m.lock),
   reveal: (m) => isId(m.id) && isInt(m.round, 1, 1e6) && isInt(m.turn, 0, MAX_TURNS) && isHash(m.seal) && isReveal(m),
 };

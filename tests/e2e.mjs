@@ -1,4 +1,4 @@
-// 真瀏覽器驗收。用法：node tests/e2e.mjs [--fake] [情境名稱...]，不給名稱就同時跑全部。
+// 真瀏覽器驗收。用法：node tests/e2e.mjs [--fake] [情境名稱...]，不給名稱就同時跑全部（裝置很多，建議照 README 分批）。
 // 預設走真的 Supabase；--fake 改用 fake-realtime.mjs 的替身，只能驗流程，不能當成真連線通過。
 // 需要本機已安裝 Chrome；截圖資料夾可用 SHOTS 環境變數指定。
 import assert from 'node:assert/strict';
@@ -39,12 +39,14 @@ const shot = async (page, name) => {
 const visible = (loc, timeout = 15000) => loc.waitFor({ state: 'visible', timeout });
 const count = (page, n) => page.waitForFunction((x) => !document.getElementById('lobby').hidden && document.getElementById('count').textContent === `${x} 人`, n, { timeout: 30000 });
 
-// 房主照引導填項目：名稱、下一步、名額、下一步
-async function fillItems(p, names) {
+// 房主照引導填項目：名稱、下一步、名額、下一步，再選玩法。沒指定就是快速模式
+async function fillItems(p, names, mode = 'cats') {
   while (await p.locator('#item-names input').count() < names.length) await p.click('#add-item');
   for (const [i, name] of names.entries()) await p.locator('#item-names input').nth(i).fill(name);
   await p.click('[data-go="2"]');
   await p.click('[data-go="3"]');
+  assert.ok(await p.locator('#modes input[value=wits]').isChecked(), '預設是鬥智模式');
+  await p.check(`#modes input[value=${mode}]`);
 }
 async function open(ctxs, name, opt = {}) {
   const p = await device(ctxs, opt);
@@ -52,7 +54,7 @@ async function open(ctxs, name, opt = {}) {
   await p.click('[data-act=create]');
   await visible(p.locator('#lobby'));
   p.code = await p.textContent('#big-code');
-  if (opt.items !== null) await fillItems(p, opt.items ?? ['洗碗', '倒垃圾']);
+  if (opt.items !== null) await fillItems(p, opt.items ?? ['洗碗', '倒垃圾'], opt.mode);
   return p;
 }
 async function join(ctxs, code, name, opt = {}) {
@@ -100,7 +102,7 @@ async function layout(p, name) {
       const r = box(t);
       if (r.left < edge[0] - 1 || r.right > edge[1] + 1 || r.top < box(world).top - 1) out.push(`名牌被切：${t.textContent}`);
     }
-    for (const b of document.querySelectorAll('.acts:not([hidden]) button, .big:not([hidden])')) {
+    for (const b of document.querySelectorAll('.acts:not([hidden]) button, .asks button, .big:not([hidden])')) {
       if (box(b).bottom > innerHeight || box(b).height < 44) out.push(`按鈕看不到或太小：${b.textContent}`);
     }
     const signs = [...document.querySelectorAll('.sign')];
@@ -111,6 +113,12 @@ async function layout(p, name) {
       signs.slice(i + 1).forEach((y) => { const b = box(y); if (a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top && b.bottom > a.top) out.push(`招牌重疊：${x.textContent}、${y.textContent}`); });
       document.querySelectorAll('.tag').forEach((t) => { const b = box(t); if (a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1) out.push(`招牌蓋到名牌：${x.textContent}、${t.textContent}`); });
     });
+    for (const x of document.querySelectorAll('.wits .strip:not([hidden]) li, .asks button, .claim')) {
+      const r = box(x);
+      if (x.scrollHeight > x.clientHeight + 2 || x.scrollWidth > x.clientWidth + 2) out.push(`文字放不下：${x.textContent}`);
+      if (x.classList.contains('claim') && (r.left < edge[0] - 1 || r.right > edge[1] + 1)) out.push(`泡泡被切：${x.textContent}`);
+    }
+    if (document.querySelector('.wits') && document.documentElement.scrollHeight > innerHeight) out.push(`要捲動 ${document.documentElement.scrollHeight - innerHeight}px`);
     if (document.documentElement.scrollWidth > innerWidth) out.push('水平捲動');
     return out;
   });
@@ -171,13 +179,203 @@ const full = (n, items) => async (c) => {
   }
 };
 
+// ---- 鬥智模式 ----
+
+const NAMES = ['阿凱', '小安', '名字很長的八個字', '米米', 'Alexande', '小雨', '阿哲'];
+// 每台裝置自己玩：等一段像真人的時間，再隨機按下可以按的按鈕。pace 是 [最短, 最長] 毫秒
+const auto = (p, seed, pace = [300, 1200]) => p.evaluate(([n, [lo, hi]]) => {
+  let x = n * 7919 + 13;
+  const rnd = (k) => { x = (x * 48271) % 2147483647; return x % k; };
+  let key = '';
+  let at = 0;
+  clearInterval(window.autoplay);
+  window.autoplay = setInterval(() => {
+    const { phase, stage } = document.getElementById('stage').dataset;
+    if (phase !== 'pick' && phase !== 'talk') return;
+    const on = [...document.querySelectorAll('.asks button:enabled')];
+    const big = document.querySelector('.panel .big:enabled');
+    const title = document.querySelector('.msg strong').textContent;
+    if (!on.length && !big) return;
+    if (key !== `${stage}${title}`) { key = `${stage}${title}`; at = Date.now() + (stage === 'duel' ? 500 + rnd(1500) : lo + rnd(hi - lo)); }
+    if (Date.now() < at) return;
+    if (stage === 'act') { if (on.length && rnd(8)) on[rnd(on.length)].click(); document.querySelector('.panel .big:enabled')?.click(); return; }
+    if (on.length && (rnd(4) || !big)) on[rnd(on.length)].click(); else big?.click();
+  }, 150);
+}, [seed, pace]);
+const seat = async (c, n, items, sizes = SIZES, mode = 'wits') => {
+  const host = await open(c, NAMES[0], { viewport: sizes[0], items, mode });
+  const pages = [host];
+  for (let i = 1; i < n; i += 1) pages.push(await join(c, host.code, NAMES[i] ?? `旅客${i + 1}`, { viewport: sizes[i % sizes.length] }));
+  await Promise.all(pages.map((p) => count(p, n)));
+  return pages;
+};
+const inStage = (p, stage, phase, timeout = 120000) => p.waitForFunction(([s, f]) => {
+  const d = document.getElementById('stage').dataset;
+  return d.stage === s && (!f || d.phase === f);
+}, [stage, phase], { timeout, polling: 60 });
+const doneCode = (p) => p.waitForFunction(() => document.getElementById('stage').dataset.phase === 'done', null, { timeout: 300000 });
+
+// 這個時刻到了沒：at 是「階段/進行中的步驟」，has 是要出現的元素，text 是標題要有的字
+const moment = ({ at, has, min = 1, text = '' }) => {
+  const d = document.getElementById('stage').dataset;
+  return (!at || `${d.stage}/${d.phase}` === at) && (!has || document.querySelectorAll(has).length >= min)
+    && (document.querySelector('.msg strong')?.textContent ?? '').includes(text);
+};
+// 指定人數玩完整場；前幾台沿路檢查版面、拍下各個時刻
+const wits = (n, items, pace) => async (c) => {
+  const pages = await seat(c, n, items);
+  const cams = pages.slice(0, 2);
+  const label = (i) => `鬥智${n}人-${SIZES[i].width}`;
+  const startedAt = Math.floor(Date.now() / 1000) + 1;
+  await pages[0].click('#begin');
+  const t = Date.now();
+  await Promise.all(pages.map((p, i) => auto(p, i + 1, pace)));
+  let over = false;
+  const bad = [];
+  const watch = async (p, i, name, ready, wait = 0, check = false) => {
+    while (!over) {
+      if (await p.waitForFunction(moment, ready, { timeout: 2000, polling: 50 }).then(() => true, () => false)) {
+        if (wait) await p.waitForTimeout(wait);
+        await shot(p, `${label(i)}-${name}`);
+        if (check) await layout(p, `${label(i)} ${name}`).catch((e) => bad.push(`${e.message.split('\n')[0]} ${e.actual}`));
+        return true;
+      }
+    }
+    return false;
+  };
+  const jobs = cams.flatMap((p, i) => [
+    watch(p, i, '1趕路', { at: 'act/pick' }, 0, true),
+    watch(p, i, '2開獎時刻', { has: '.sign.lit', min: 2 }, 200),
+    watch(p, i, '3許願', { at: 'wish/talk' }),
+    watch(p, i, '4放話', { at: 'talk/talk', has: '.claim' }, 0, true),
+    watch(p, i, '5出招', { at: 'act/pick', has: '.strip:not([hidden])' }, 0, true),
+    watch(p, i, '6印章', { has: '.stamp.lie' }, 250),
+    watch(p, i, '7對決', { at: 'duel/pick' }),
+    watch(p, i, '8對決結果', { has: '.fist' }, 1000),
+    watch(p, i, '9假橋', { text: '假橋' }, 700),
+  ]);
+  await Promise.all(pages.map(doneCode));
+  over = true;
+  console.log(`  ${n} 人：整場 ${((Date.now() - t) / 1000).toFixed(0)} 秒`);
+  const got = await Promise.all(jobs);
+  console.log(`  拍到的時刻：${got.filter(Boolean).length}/${got.length}`);
+  assert.deepEqual(bad, []);
+  const r = await agree(pages);
+  const want = items.map((name, i) => [name, Math.floor(n / items.length) + (i < n % items.length ? 1 : 0)]).filter(([, k]) => k);
+  assert.deepEqual(r.lists.map(([name, x]) => [name, x.length]), want);
+  await pages[0].waitForTimeout(2500);
+  await Promise.all(cams.map(async (p, i) => { p.full = true; await shot(p, `${label(i)}-10結果`); }));
+  if (fake) {
+    const topic = `realtime:ladderdraw:${pages[0].code}`;
+    const peak = fake.peak(topic, startedAt);
+    console.log(`  ${n} 人：遊戲中最忙 1 秒收發 ${peak} 則，整場 ${fake.total(topic)} 則`);
+    assert.ok(peak < 100, `每秒 ${peak} 則，超過免費方案`);
+  }
+};
+
+const witsCases = {
+  w2: wits(2, ['頭獎', '再接再厲']),
+  w3: wits(3, ['洗碗', '倒垃圾', '休息']),
+  w4: wits(4, ['洗碗', '休息']),
+  // 像真人的速度，用來量一場多久
+  w6: wits(6, ['打掃一樓的大客廳', '負責晚餐的洗碗組', '倒垃圾與資源回收', 'WWWWMMMM', '<b>粗</b', '休息'], [3500, 7000]),
+  w7: wits(7, ['頭獎', '二獎', '再接再厲']),
+  w12: wits(12, ['打掃一樓的大客廳', '負責晚餐的洗碗組', '倒垃圾與資源回收', 'Alexande', '<i>&"</i', '休息']),
+
+  // 真的用滑鼠點：公開說謊、指名停戰、悄悄話、印章、許願
+  async wtalk(c) {
+    const pages = await seat(c, 3, ['洗碗', '休息'], [PHONE, DESK, PHONE]);
+    const [host, b, d] = pages;
+    await host.click('#begin');
+    const watcher = await join(c, host.code, '路人', { viewport: PHONE }); // 開始後才來，只能觀看
+    const act = async (floor) => {
+      await Promise.all(pages.map((p) => p.waitForFunction((f) => document.getElementById('stage').dataset.phase === 'pick' && document.querySelector('.msg strong').textContent.startsWith(`第 ${f} 層`), floor, { timeout: 60000 })));
+      await Promise.all(pages.map((p) => p.click('.panel .big')));
+    };
+    await act(1);
+    await act(2);
+    await Promise.all(pages.map((p) => inStage(p, 'wish', 'talk')));
+    await Promise.all(pages.map((p, i) => p.locator('.asks.wish button').nth(i % 2).click()));
+    await Promise.all(pages.map((p) => inStage(p, 'talk', 'talk')));
+    await shot(host, '鬥智放話-360-1公開');
+    await host.getByRole('button', { name: '我要拆身邊的橋' }).click();
+    await b.waitForFunction(() => [...document.querySelectorAll('.claim')].some((x) => x.textContent === '我要拆橋'), null, { timeout: 8000 });
+    await shot(host, '鬥智放話-360-2悄悄話對象');
+    await layout(host, '悄悄話對象');
+    await host.locator('.asks.who button', { hasText: '小安' }).click();
+    await shot(host, '鬥智放話-360-3悄悄話內容');
+    await host.getByRole('button', { name: '你往我這邊搭橋，我們換位置' }).click();
+    await b.waitForFunction(() => document.querySelector('.letters')?.textContent.includes('阿凱悄悄說：你往我這邊搭橋'), null, { timeout: 8000 });
+    await shot(b, '鬥智放話-1440-收到悄悄話');
+    assert.equal(await d.locator('.letters li').count(), 0);
+    assert.equal(await watcher.locator('.letters li').count(), 0);
+    await d.getByRole('button', { name: '和某一隻停戰' }).click();
+    await shot(d, '鬥智放話-360-4指名');
+    await d.locator('.asks.who button', { hasText: '小安' }).click();
+    await Promise.all([d.click('.panel .big'), b.click('.panel .big').then(() => b.click('.panel .big'))]);
+    await Promise.all(pages.map((p) => inStage(p, 'act', 'pick')));
+    assert.match(await b.locator('.letters').textContent(), /換位置/);
+    assert.match(await watcher.textContent('.msg span'), /你正在觀看/);
+    await shot(watcher, '鬥智觀戰-360-出招');
+    // 房主說要拆橋卻不出招：騙你的。停戰的人什麼都沒做：說話算話
+    await Promise.all(pages.map((p) => p.click('.panel .big')));
+    await watcher.waitForFunction(() => document.querySelectorAll('.stamp.lie').length === 1 && document.querySelectorAll('.stamp.ok').length === 1, null, { timeout: 15000, polling: 40 });
+    await Promise.all([shot(host, '鬥智印章-360'), shot(b, '鬥智印章-1440'), shot(watcher, '鬥智觀戰-360-印章')]);
+    await Promise.all(pages.map((p, i) => auto(p, i + 5)));
+    await Promise.all([...pages, watcher].map(doneCode));
+    await agree([...pages, watcher]);
+    await host.waitForFunction(() => document.querySelectorAll('#wish-list li').length === 3, null, { timeout: 10000 });
+    await host.click('#again');
+    await count(host, 3);
+    assert.ok(await host.locator('#modes input[value=wits]').isChecked());
+  },
+
+  // 放話與對決途中重新整理、斷線
+  async wreconnect(c) {
+    const pages = await seat(c, 4, ['洗碗', '休息'], [PHONE]);
+    const [host, b, d, e] = pages;
+    await host.click('#begin');
+    await Promise.all(pages.map((p, i) => auto(p, i + 1)));
+    await inStage(b, 'talk', 'talk');
+    await b.reload();
+    await auto(b, 21);
+    await d.net(false);
+    await visible(d.locator('#banner'), 25000);
+    await d.waitForTimeout(3000);
+    await d.net(true);
+    await d.locator('#banner').waitFor({ state: 'hidden', timeout: 25000 });
+    const duel = await inStage(e, 'duel', 'pick', 90000).then(() => true, () => false);
+    console.log(`  對決途中重新整理：${duel ? '有測到' : '這場沒有對決'}`);
+    await e.reload();
+    await auto(e, 22);
+    await Promise.all(pages.map(doneCode));
+    await agree(pages);
+  },
+};
+for (const stage of ['talk', 'duel']) {
+  witsCases[`whost_${stage}`] = async (c) => {
+    const pages = await seat(c, 4, ['洗碗', '休息'], [PHONE]);
+    const [host, ...rest] = pages;
+    await host.click('#begin');
+    await Promise.all(pages.map((p, i) => auto(p, i + 1)));
+    await inStage(host, stage, stage === 'talk' ? 'talk' : 'pick');
+    await host.close();
+    await rest[0].waitForFunction(() => document.getElementById('toast').textContent.includes('現在由你當房主'), null, { timeout: 25000 });
+    await Promise.all(rest.map(doneCode));
+    const r = await agree(rest);
+    assert.equal(r.total, 4);
+  };
+}
+
 const cases = {
+  ...witsCases,
   n2: full(2, ['2/4-7', '2/8-10']),
   n3: full(3, ['洗碗', '倒垃圾', '休息']),
   n6: full(6, ['打掃一樓的大客廳', '負責晚餐的洗碗組', '倒垃圾與資源回收', 'WWWWMMMM', '<b>粗</b', '休息']),
   n7: full(7, ['頭獎', '二獎', '再接再厲']),
   n12: full(12, ['打掃一樓的大客廳', '負責晚餐的洗碗組', '倒垃圾與資源回收', 'Alexande', '<i>&"</i', '休息']),
 
+  // 以下是快速模式與共用的流程
   // 新房間空白、三步引導、缺什麼、範本、上次的項目
   async setup(c) {
     const host = await open(c, '阿凱', { items: null });
@@ -215,6 +413,8 @@ const cases = {
     await shot(host, '設定-360-4可以開始');
     const asked = Date.now();
     await guest.waitForFunction(() => document.getElementById('items-view').textContent === '頭獎　1 人二獎　1 人謝謝<b>　0 人', null, { timeout: 5000, polling: 20 });
+    await host.check('#modes input[value=cats]');
+    await guest.waitForFunction(() => document.getElementById('mode-view').textContent.startsWith('快速模式'));
     console.log(`  項目設定完到其他玩家看到，再等了 ${Date.now() - asked} 毫秒`);
     await host.click('#begin');
     await playFloors([host, guest]);

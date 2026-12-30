@@ -9,7 +9,11 @@ export const propImage = (name) => `${DIR}${name}.webp`;
 
 const loaded = new Map();
 export function preload(cats) {
-  const list = [...cats.flatMap((c) => ['climb', 'walk', 'sleep', 'cheer'].map((p) => catImage(c, p))),
-    ...['building', 'plank', 'saw', 'fish', 'mask', 'lantern'].map(propImage)];
+  fetchAll([...cats.flatMap((c) => ['climb', 'walk', 'sleep', 'cheer'].map((p) => catImage(c, p))),
+    ...['building', 'plank', 'saw', 'fish', 'mask', 'lantern'].map(propImage)]);
+}
+// 鬥智模式才用得到的姿勢，開始玩之後才下載。
+export const preloadMoods = (cats) => fetchAll(cats.flatMap((c) => ['punch', 'shock', 'smug', 'sad'].map((p) => catImage(c, p))));
+function fetchAll(list) {
   for (const src of list) if (!loaded.has(src)) { const i = new Image(); i.src = src; loaded.set(src, i); }
 }
