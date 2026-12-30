@@ -2,8 +2,8 @@
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://fcuejsphwvqpdmhtchio.supabase.co wss://fcuejsphwvqpdmhtchio.supabase.co; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-VJewBy2oyblHSfBP7f7Msa2Cok8G/DwKkVTWFQ9pDgg='; style-src 'self'; img-src 'self' data:; connect-src https://fcuejsphwvqpdmhtchio.supabase.co wss://fcuejsphwvqpdmhtchio.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#14213f">
@@ -12,22 +12,25 @@
 <meta property="og:title" content="貓咪回家">
 <meta property="og:description" content="2 到 12 人連線抽籤，要抽什麼由房主決定。">
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="css/style.css">
-<link rel="stylesheet" href="css/cats.css">
-<script defer src="js/vendor/supabase-2.121.0.js"></script>
-<script type="module" src="js/main.js"></script>
+<link rel="stylesheet" href="css/style.css?v=e4b190c7ee">
+<link rel="stylesheet" href="css/cats.css?v=9899836575">
+<link rel="stylesheet" href="css/wits.css?v=d35495bf35">
+<script type="importmap">{"imports":{"./js/check.js":"./js/check.js?v=6f50b82521","./js/config.js":"./js/config.js?v=93317d2816","./js/fair.js":"./js/fair.js?v=3bd7161996","./js/games/cats/art.js":"./js/games/cats/art.js?v=a0468ef587","./js/games/cats/rules.js":"./js/games/cats/rules.js?v=f5b403dc08","./js/games/cats/scene.js":"./js/games/cats/scene.js?v=120e669ee5","./js/games/cats/view.js":"./js/games/cats/view.js?v=8862feb910","./js/games/index.js":"./js/games/index.js?v=166f5dad25","./js/games/wits/rules.js":"./js/games/wits/rules.js?v=d50df17789","./js/games/wits/view.js":"./js/games/wits/view.js?v=e86c1727a0","./js/hash.js":"./js/hash.js?v=f825534fca","./js/items.js":"./js/items.js?v=25f80ef892","./js/names.js":"./js/names.js?v=d2dccb805d","./js/net.js":"./js/net.js?v=fab40112be","./js/room.js":"./js/room.js?v=34ae07eef8","./js/sound.js":"./js/sound.js?v=c853ef3833","./js/vendor/qrcode-2.0.4.mjs":"./js/vendor/qrcode-2.0.4.mjs?v=ea91d7118a","./js/whisper.js":"./js/whisper.js?v=14de5b2e41"}}</script>
+<script defer src="js/vendor/supabase-2.121.0.js?v=4ec3b7e87b"></script>
+<script type="module" src="js/main.js?v=9d3f8fcecc"></script>
 </head>
 <body>
 <header class="top">
   <h1>貓咪回家</h1>
   <p id="top-code" class="top-code" hidden>房號 <strong></strong></p>
+  <button id="sound" class="sound" type="button" aria-label="音效"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="mute" d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg></button>
   <button id="leave" class="plain" type="button" hidden>離開</button>
 </header>
 <p id="banner" class="banner" role="status" hidden></p>
 <main>
   <section id="home" hidden>
     <div class="roof" aria-hidden="true"><img src="assets/cats/tuxedo-climb.webp" alt=""><img src="assets/cats/orange-climb.webp" alt=""><img src="assets/cats/stripe-climb.webp" alt=""></div>
-    <p class="intro">每人一隻貓，5 層樓偷偷搭橋、拆橋、丟魚乾，走到哪扇門就抽到哪一項。</p>
+    <p class="intro">每人一隻貓，走 5 層樓回家。偷偷搭橋、拆橋、丟魚乾，開獎後還能放話騙人，走到哪扇門就抽到哪一項。</p>
     <form id="form" novalidate>
       <label for="name">你的暱稱</label>
       <input id="name" name="name" autocomplete="nickname" maxlength="32" placeholder="最多 8 個字" aria-describedby="error">
@@ -57,77 +60,91 @@
   </section>
 
   <section id="lobby" hidden>
-    <div class="grid">
-      <div class="card setup" id="setup">
+    <div class="hall" id="hall">
+      <section class="roost" aria-labelledby="crowd-title">
+        <h2 id="crowd-title">已經到的貓 <span id="count" class="count"></span></h2>
+        <ul id="people" class="people"></ul>
+      </section>
+      <section class="card invite" id="invite" aria-label="邀請朋友">
+        <p class="code-line"><span>房號</span> <strong class="big-code" id="big-code"></strong></p>
+        <button id="copy-link" type="button">複製連結</button>
+        <button id="open-qr" class="open-qr" type="button" aria-label="放大 QR Code"><span id="qr-mini" class="qr"></span></button>
+      </section>
+      <section class="card setup" id="setup" aria-label="這次要抽什麼">
         <div id="host-setup">
           <ol class="steps" id="steps">
             <li><button type="button" data-step="1">項目</button></li>
             <li><button type="button" data-step="2">名額</button></li>
-            <li><button type="button" data-step="3">開始</button></li>
+            <li><button type="button" data-step="3">玩法</button></li>
           </ol>
           <div data-panel="1">
             <h2>這次要抽什麼？</h2>
-            <p class="note">自己填，或帶入範本再改。每項最多 8 個字。</p>
-            <div class="chips" id="templates"></div>
+            <div class="chips" id="templates" role="group" aria-label="帶入範本"></div>
             <div id="item-names" class="item-names"></div>
-            <div class="row">
-              <button id="add-item" type="button">新增一項</button>
-              <button type="button" class="next" data-go="2">下一步</button>
-            </div>
+            <button id="add-item" class="quiet" type="button">再加一項</button>
           </div>
           <div data-panel="2">
             <h2>每項幾個人？</h2>
             <p class="note" id="count-note"></p>
             <div id="item-counts" class="item-counts"></div>
-            <div class="row">
-              <button id="even" type="button">平均分配</button>
-              <button type="button" class="next" data-go="3">下一步</button>
-            </div>
+            <p id="count-sum" class="count-sum" role="status"></p>
+            <button id="even" class="quiet" type="button">平均分配</button>
           </div>
           <div data-panel="3">
-            <h2>等大家到齊就開始</h2>
-            <p class="note">開始後就不能再加入，只能觀看，項目也不能再改。</p>
+            <h2>要怎麼玩？</h2>
+            <fieldset id="modes" class="modes"><legend class="sr">玩法</legend></fieldset>
           </div>
         </div>
         <div id="guest-setup">
           <h2 id="guest-title" role="status"></h2>
         </div>
         <ul id="items-view" class="items-view"></ul>
-        <div id="host-begin">
-          <div id="missing" class="missing" role="status"></div>
-          <button id="begin" class="primary" type="button">人到齊了，開始</button>
-        </div>
-        <p id="lobby-note" class="note" role="status"></p>
+        <p id="mode-view" class="note"></p>
+      </section>
+      <div class="actions" id="lobby-actions">
+        <p id="lobby-note" role="status"></p>
+        <button id="next" class="primary" type="button"></button>
+        <button id="begin" class="primary" type="button"></button>
         <button id="sit" class="primary" type="button" hidden>加入這一局</button>
       </div>
-      <div class="card invite">
-        <h2>邀請大家加入</h2>
-        <p class="big-code" id="big-code"></p>
-        <div id="qr" class="qr" role="img" aria-label="加入房間的 QR Code"></div>
-        <button id="copy-link" type="button">複製邀請連結</button>
-      </div>
-      <div class="card crowd">
-        <h2>已經到的人 <span id="count" class="count"></span></h2>
-        <ul id="people" class="people"></ul>
-        <div id="wardrobe">
-          <h2>換一隻貓</h2>
-          <div id="cats-pick" class="cats-pick"></div>
-        </div>
-      </div>
     </div>
+    <dialog id="qr-box" closedby="any" aria-labelledby="qr-title">
+      <h2 id="qr-title">掃這個就能加入</h2>
+      <div id="qr" class="qr" role="img" aria-label="加入房間的 QR Code"></div>
+      <form method="dialog"><button type="submit">關閉</button></form>
+    </dialog>
+    <dialog id="wardrobe" closedby="any" aria-labelledby="wardrobe-title">
+      <h2 id="wardrobe-title">換一隻貓</h2>
+      <div id="cats-pick" class="cats-pick"></div>
+      <form method="dialog"><button type="submit">就這隻</button></form>
+    </dialog>
   </section>
 
   <section id="game" hidden>
+    <div id="void" class="void" role="status" hidden>
+      <p>太多人同時斷線，這一局開不出公平的結果，所以作廢。請房主按「再來一局」。</p>
+      <button id="void-again" class="primary" type="button">再來一局</button>
+    </div>
     <div id="stage"></div>
     <div id="result-home" hidden>
       <div id="result" hidden>
+        <div id="mine" class="mine" role="status"></div>
         <div class="lists" id="lists"></div>
         <p id="forfeit" class="note" hidden></p>
-        <div class="row">
+        <section id="awards" class="awards" hidden>
+          <h2>頒獎</h2>
+          <ul id="award-list"></ul>
+        </section>
+        <details id="wishes" class="wishes" hidden>
+          <summary>當初許的願 <span id="wish-count" class="count"></span></summary>
+          <ul id="wish-list"></ul>
+        </details>
+        <p id="verified" class="note"></p>
+        <div class="actions" id="result-actions">
           <button id="copy-result" type="button">複製名單</button>
+          <button id="copy-awards" type="button" hidden>含頒獎複製</button>
           <button id="again" class="primary" type="button">再來一局</button>
         </div>
-        <p id="verified" class="note"></p>
       </div>
     </div>
   </section>

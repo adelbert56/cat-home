@@ -1,0 +1,116 @@
+/* 鬥智模式。沿用 cats.css 的顏色與元件，這裡只放多出來的部分。 */
+.cats.wits:not([data-phase="done"]) { height: calc(100dvh - 4.1rem); }
+.wits .bar { display: flex; align-items: center; margin-bottom: 4px; }
+.wits .dots { margin: 0; }
+.chip { font-size: .95rem; line-height: 1.5; color: #14213f; background: #f3b62b; border-radius: 5px; padding: 0 .5rem; white-space: nowrap; }
+.wits[data-act="fast"] .chip { background: #9fe0c4; }
+.wits[data-act="last"] .chip { background: var(--red); color: #fff; }
+.wits .head { min-height: 4.6rem; }
+.wits .panel { min-height: 13.2rem; display: flex; flex-direction: column; }
+.wits .panel .big { margin-top: auto; }
+
+.strip { list-style: none; padding: 0; display: grid; gap: 3px; margin: 2px 0 8px; }
+.strip li { display: grid; place-items: center; align-content: center; height: 2.7rem; border-radius: 4px; font-size: .8rem; font-weight: 700; line-height: 1.15; text-align: center; overflow: hidden; overflow-wrap: anywhere; }
+.strip li[class*="item"] { color: #14213f; }
+.strip li:not([class*="item"]) { background: #38486f; }
+.strip.tight li { font-size: .7rem; line-height: 1.1; }
+.strip.many { gap: 2px; }
+.strip.many li { height: 3.4rem; }
+.strip li.here { outline: 3px solid var(--red); outline-offset: -2px; }
+.strip li.aim-door { outline: 3px dashed #14213f; outline-offset: -3px; box-shadow: 0 0 0 2px #fff6df; }
+
+.asks { display: grid; gap: 7px; margin-bottom: 8px; }
+.cols2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cols3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cols4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.asks button { border: 0; min-height: 2.9rem; padding: 4px 6px; border-radius: 10px; background: #fff6df; color: #14213f; font-size: .98rem; line-height: 1.22; box-shadow: 0 4px 0 #0b1428; white-space: pre-line; overflow-wrap: anywhere; display: grid; place-items: center; align-content: center; gap: 2px; }
+.asks.cols4:not(.who) button { min-height: 4.15rem; font-size: .84rem; padding: 3px 1px; }
+.asks.who.cols4 button { font-size: .86rem; padding: 2px; }
+.asks button img { height: 21px; max-width: 48px; object-fit: contain; }
+.asks button.fake img { opacity: .55; outline: 2px dashed #14213f; outline-offset: 1px; }
+.asks button.on { background: #f3b62b; }
+.asks button:disabled { opacity: .38; }
+.asks button.on:disabled { opacity: 1; }
+.asks button:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 #0b1428; }
+.asks.wish button { min-height: 4rem; font-size: 1.05rem; }
+.asks.wish button.item0 { background: #f3b62b; } .asks.wish button.item1 { background: #9fe0c4; } .asks.wish button.item2 { background: #ff9f8a; }
+.asks.wish button.item3 { background: #9cc9ff; } .asks.wish button.item4 { background: #d3b5ff; } .asks.wish button.item5 { background: #d4e46a; }
+.asks.wish button.on { outline: 4px solid #fff6df; }
+.asks.duel button { min-height: 5.4rem; font-size: .98rem; }
+.asks.duel button span::first-line { font-size: 1.5rem; font-weight: 900; }
+.asks.duel button.pass { background: #9fe0c4; }
+.asks.duel button.block { background: #ff9f8a; }
+.asks.duel button.on { outline: 4px solid #fff6df; }
+.moves.fights, .moves.said { grid-template-columns: 1fr; }
+.moves.fights { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); }
+.moves.said li { font-size: .95rem; }
+
+.letters { display: grid; gap: 3px; max-height: 5.4rem; overflow: auto; margin-bottom: 4px; }
+.letters:empty { display: none; }
+.letters li { background: #fff6df; color: #14213f; border-left: 6px solid var(--red); border-radius: 6px; padding: 3px 8px; font-size: .95rem; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; animation: pop .3s; }
+
+.claim, .stamp { position: absolute; transform: translateX(-50%); width: max-content; text-align: center; font-weight: 800; z-index: 7; }
+.claim { max-width: 176px; background: #fff; color: #14213f; border: 4px solid #14213f; border-radius: 18px; padding: 5px 9px; font-size: 32px; line-height: 1.1; overflow-wrap: anywhere; }
+.claim.small { font-size: 27px; padding: 4px 6px; }
+.stamp { font-size: 35px; line-height: 1; font-weight: 900; padding: 7px; border: 5px solid; border-radius: 8px; background: #fff6df; transform: translateX(-50%) rotate(-3deg); animation: stamp .3s; }
+.stamp.lie { color: #c3271a; }
+.stamp.ok { color: #1c7a55; }
+@keyframes stamp { from { scale: 2; opacity: 0; } }
+.wits .off { opacity: 0; }
+.wits .tag.ready::after { content: "✓" / "已出招"; position: absolute; left: 50%; bottom: -30px; translate: -50% 0; width: 34px; line-height: 34px; border-radius: 50%; background: #1c7a55; color: #fff; font-size: 26px; }
+/* 招式圖示與嗆聲泡泡疊在貓背上，不碰上面的名牌與下面的臉 */
+.wits .say, .emo { position: absolute; left: 0; top: -98px; translate: -50% 0; z-index: 8; }
+.wits .say { width: 92px; height: 92px; }
+.wits .say.two { width: 130px; border-radius: 46px; grid-template-columns: 1fr 1fr; }
+.wits .say div { position: relative; display: grid; place-items: center; height: 100%; align-content: center; }
+.wits .say img { max-width: 60px; max-height: 50px; }
+.wits .say.two img { max-width: 52px; }
+.wits .say b { position: static; font-size: 28px; padding: 0 8px; }
+.emo { background: #f3b62b; color: #14213f; border-radius: 16px; font-size: 38px; line-height: 1; font-weight: 900; padding: 12px; white-space: nowrap; animation: pop .25s; }
+
+.wits .bar { min-height: 2.45rem; flex-wrap: nowrap; justify-content: space-between; gap: 4px; position: relative; padding-top: 8px; }
+.wits .dots { position: absolute; inset: 0 0 auto; }
+.wits .dots i { height: 5px; }
+.emotes { display: flex; gap: 4px; }
+.emotes button { min-height: 2.45rem; min-width: 2.45rem; padding: 0 2px; font-size: .74rem; line-height: 1.1; border: 0; background: #38486f; color: #fff6df; border-radius: 8px; white-space: nowrap; }
+.emotes button:disabled { opacity: .45; }
+
+.arena { position: absolute; inset: 0; z-index: 8; container-type: size; background: #080e20e0; display: grid; grid-template: minmax(0, 1fr) auto auto / 1fr 1fr; gap: 4px 0; padding: 8px 6px; text-align: center; animation: ring .25s; }
+@keyframes ring { from { opacity: 0; } }
+.fighter { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; justify-items: center; min-width: 0; gap: 2px; }
+.fighter strong { font-size: min(7cqh, 5cqw); line-height: 1.2; overflow-wrap: anywhere; background: #fff6df; color: #14213f; border-radius: 5px; padding: 0 .4em; }
+.fighter.me strong { background: var(--red); color: #fff; }
+.fighter .body { position: relative; min-height: 0; width: 100%; }
+.fighter span { position: absolute; inset: 0; }
+.fighter.right span { transform: scaleX(-1); }
+.fighter img { width: 100%; height: 100%; object-fit: contain; }
+.fighter b { font-size: min(14cqh, 11cqw); line-height: 1.15; font-weight: 900; min-width: 2.6em; border-radius: 10px; background: #fff6df; color: #14213f; padding: 0 .3em; }
+.fighter.win b { background: #f3b62b; }
+.fighter.lost b { background: #a9afbd; }
+.fighter .emo { left: 50%; top: 30%; font-size: min(11cqh, 9cqw); }
+.arena .result { grid-column: 1 / -1; font-size: min(9cqh, 6cqw); line-height: 1.3; font-weight: 900; color: #f3b62b; }
+.bouts { grid-column: 1 / -1; display: flex; justify-content: center; gap: 6px; height: 14cqh; }
+.bouts div { display: flex; background: #1f2f57; border-radius: 6px; padding: 2px 4px; min-width: 0; }
+.bouts img { height: 100%; width: 3.2rem; min-width: 0; object-fit: contain; }
+.bouts img:last-child { transform: scaleX(-1); }
+.bouts img.lost { opacity: .55; }
+.puff { position: absolute; left: 50%; top: 45%; width: 26cqh; aspect-ratio: 1; border-radius: 50%; background: #fff6df; }
+@media (max-width: 819px) { .wits:is(.watching, .spectator) .panel { min-height: 0; } }
+.moves li.near { outline: 2px solid #f3b62b; }
+.wits .moves li span { white-space: normal; overflow: visible; overflow-wrap: anywhere; font-size: .8rem; line-height: 1.12; }
+.confetti { position: absolute; inset: 0; z-index: 9; overflow: hidden; pointer-events: none; }
+.confetti i { position: absolute; top: 0; width: 9px; height: 15px; }
+.door.shake { animation: shake .16s infinite alternate; }
+@keyframes shake { from { transform: translateX(-5px); } to { transform: translateX(5px); } }
+
+@media (min-width: 820px) {
+  .wits .side { align-self: stretch; display: flex; flex-direction: column; justify-content: safe center; }
+  .wits .panel { min-height: 19rem; flex: none; }
+  .wits .head { min-height: 6.6rem; }
+  .asks.cols4:not(.who) button { min-height: 5rem; font-size: .95rem; }
+  .asks button { min-height: 3.4rem; }
+  .asks button img { height: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stamp, .emo, .arena, .letters li, .door.shake { animation: none; }
+}

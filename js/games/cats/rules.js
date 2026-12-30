@@ -57,7 +57,7 @@ export function can(board, id, k, d) {
 }
 
 // 每層底橋數量：6 條路線時和樣本一樣是 1 到 2 座，路線多就等比例增加。
-function baseBridges(n, rng) {
+export function baseBridges(n, rng) {
   const gaps = n - 1;
   const low = gaps === 1 ? 0 : Math.max(1, Math.floor(gaps / 5));
   const extra = gaps === 1 ? 1 : Math.round(gaps / 5);
@@ -65,7 +65,7 @@ function baseBridges(n, rng) {
 }
 
 // 名額攤開成一張張籤：[2, 1] 變成 [0, 0, 1]
-const slots = (quota) => quota.flatMap((n, i) => Array(n).fill(i));
+export const slots = (quota) => quota.flatMap((n, i) => Array(n).fill(i));
 
 const isKeys = (m) => Array.isArray(m?.keys) && m.keys.length === 2 && m.keys.every((k) => /^[0-9a-f]{64}$/.test(k))
   && Object.keys(m).length === 1;
