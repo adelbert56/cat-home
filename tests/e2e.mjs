@@ -213,7 +213,9 @@ const cases = {
     assert.equal(await host.locator('.steps .done').count(), 2);
     assert.ok(await host.locator('#begin').isEnabled());
     await shot(host, '設定-360-4可以開始');
-    assert.match(await guest.textContent('#items-view'), /頭獎　1 人二獎　1 人謝謝<b>　0 人/);
+    const asked = Date.now();
+    await guest.waitForFunction(() => document.getElementById('items-view').textContent === '頭獎　1 人二獎　1 人謝謝<b>　0 人', null, { timeout: 5000, polling: 20 });
+    console.log(`  項目設定完到其他玩家看到，再等了 ${Date.now() - asked} 毫秒`);
     await host.click('#begin');
     await playFloors([host, guest]);
     const r = await agree([host, guest]);

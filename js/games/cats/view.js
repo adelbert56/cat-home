@@ -6,11 +6,9 @@ const H = 1536;
 const LX = [64, 266, 402, 580, 733, 924];
 const DX = [[46, 156], [208, 325], [379, 486], [536, 649], [709, 819], [876, 988]];
 const SY = [165, 370, 580, 790, 985, 1090];
-// 招牌字級：漢字算 1 個字寬，英數算 0.6
-const signSize = (text) => {
-  const units = [...text].reduce((a, c) => a + (/[\x20-\x7e]/.test(c) ? 0.6 : 1), 0);
-  return units <= 3.7 ? '' : units <= 4.3 ? ' small' : ' small wrap';
-};
+// 招牌由大到小試字級，一行放得下就用；都放不下才換行
+const SIGN_MAX = 156;
+const SIGN_SIZES = ['', 'small', 'mini'];
 const LABEL = {
   'plank-1': ['往左搭橋', 'plank'], saw0: ['拆身邊的橋', 'saw'], plank1: ['往右搭橋', 'plank'],
   'fish-1': ['魚乾\n換左邊第 2 隻', 'fish'], sleep0: ['裝睡不動', 'mask'], fish1: ['魚乾\n換右邊第 2 隻', 'fish'],
@@ -156,7 +154,12 @@ export function mount(root, api) {
     return p;
   }
   function sign(i, prize, y) {
-    const s = el('div', `sign item${prize}${signSize(itemName(prize))}`, world, itemName(prize));
+    const s = el('div', '', world, itemName(prize));
+    const fits = SIGN_SIZES.some((size) => {
+      s.className = `sign item${prize} ${size}`;
+      return s.offsetWidth <= SIGN_MAX;
+    });
+    if (!fits) s.className = `sign item${prize} small wrap`;
     const x = (lane.doors[i].box[0] + lane.doors[i].box[1]) / 2;
     const half = s.offsetWidth / 2 + 4;
     s.style.left = `${clamp(x, lane.left + half, lane.right - half)}px`;
