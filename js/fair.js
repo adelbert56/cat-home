@@ -50,7 +50,7 @@ export function commitOf({ room, round, turn, id, seed, move }) {
 }
 
 export function startChain(s) {
-  return hashText(canonical([`${TAG}/start`, s.room, s.round, s.game, s.turns, s.players, s.quota]));
+  return hashText(canonical([`${TAG}/start`, s.room, s.round, s.game, s.turns, s.players, s.items]));
 }
 
 export function lockHash(chain, turn, commits) {
@@ -95,8 +95,9 @@ export class FairError extends Error {
  */
 export function replay(s, game) {
   const ids = s.players.map((p) => p.id);
+  const quota = s.items.map((x) => x.count);
   let chain = startChain(s);
-  let board = game.init({ players: ids, quota: s.quota, turns: s.turns });
+  let board = game.init({ players: ids, quota, turns: s.turns });
   const withheld = new Set();
   const deciding = keyTurns(game, s.turns);
   const turns = [];
@@ -131,22 +132,22 @@ export function replay(s, game) {
     turns.push({ moves, auto, seal, missing });
   });
   const out = { chain, board, turns, outcome: null };
-  if (s.log.length === s.turns) out.outcome = finish(s, game, board, chain, ids, withheld);
+  if (s.log.length === s.turns) out.outcome = finish(quota, game, board, chain, ids, withheld);
   out.digest = hashText(canonical([chain, out.outcome]));
   return out;
 }
 
-function finish(s, game, board, chain, ids, withheld) {
-  const { dealt, ...extra } = game.finish(board, { rng: makeRng(`${chain}|finish`), quota: s.quota, players: ids });
-  const count = [0, 0];
+function finish(quota, game, board, chain, ids, withheld) {
+  const { dealt, ...extra } = game.finish(board, { rng: makeRng(`${chain}|finish`), quota, players: ids });
+  const count = quota.map(() => 0);
   for (const id of ids) {
-    if (dealt[id] !== 0 && dealt[id] !== 1) throw new FairError('quota');
+    if (!(dealt[id] in count)) throw new FairError('quota');
     count[dealt[id]] += 1;
   }
-  if (count[0] !== s.quota[0] || count[1] !== s.quota[1]) throw new FairError('quota');
-  // 決定獎項的回合，鎖定後不公開亂數的人視同棄權：不分配時段，名額空出來公告，避免靠不公開替自己換結果。
+  if (count.some((c, i) => c !== quota[i])) throw new FairError('quota');
+  // 決定獎項的回合，鎖定後不公開亂數的人視同棄權：不分配項目，名額空出來公告，避免靠不公開替自己換結果。
   const prizes = {};
-  const open = [0, 0];
+  const open = quota.map(() => 0);
   for (const id of ids) {
     if (withheld.has(id)) open[dealt[id]] += 1;
     else prizes[id] = dealt[id];

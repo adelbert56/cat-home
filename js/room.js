@@ -1,6 +1,7 @@
 // 房間狀態機。每台裝置都跑同一份：房主負責裁定階段與時間，其他人保存完整狀態、隨時可接手。
 // 不碰 DOM，也不認得 Supabase；網路、時鐘與儲存都由外面傳入，所以測試可以用假時鐘跑。
 import { randomHex } from './hash.js';
+import { MAX_ITEMS, MIN_ITEMS, blankItems, evenCounts, itemProblems } from './items.js';
 import { commitOf, keyHash, keyOk, keyTurns, lockHash, sealHash, secureInt, startChain, replay } from './fair.js';
 import { CATS, MAX_PLAYERS, MIN_PLAYERS, cleanName, nameKey, isMessage, isState } from './check.js';
 
@@ -49,6 +50,7 @@ export class Room {
     this.pushedAt = 0;
     this.beatAt = 0;
     this.fault = null;
+    this.setup = null; // 這一局開始時的名單與項目，之後不准變
     this.result = null;
     this.closed = false;
   }
@@ -63,6 +65,7 @@ export class Room {
       this.offset = saved.offset ?? 0;
       this.mode = saved.mode ?? this.mode;
       this.fault = saved.fault ?? null;
+      this.setup = saved.setup ?? null;
       this.compute();
     }
     this.lastHost = this.now();
@@ -91,18 +94,37 @@ export class Room {
     this.save();
   }
 
-  setQuota(first) {
+  // ---- 開獎項目（只有房主在等候室能改）----
+
+  problems() { return itemProblems(this.s.items, this.s.players.length); }
+
+  editItems(change) {
     if (!this.isHost() || this.s.phase !== 'lobby') return;
-    const n = this.s.players.length;
-    const a = Math.max(0, Math.min(n, Math.trunc(first)));
-    this.s.quota = [a, n - a];
-    this.s.custom = true;
+    change(this.s.items);
+    this.requota();
     this.touch();
+  }
+
+  renameItem(i, name) { this.editItems((items) => { items[i].name = cleanName(name); }); }
+  setCount(i, count) {
+    this.editItems((items) => {
+      items[i].count = Math.max(0, Math.min(MAX_PLAYERS, Math.trunc(count)));
+      this.s.custom = true;
+    });
+  }
+  addItem() { this.editItems((items) => { if (items.length < MAX_ITEMS) items.push({ name: '', count: 0 }); }); }
+  removeItem(i) { this.editItems((items) => { if (items.length > MIN_ITEMS) items.splice(i, 1); }); }
+  splitEvenly() { this.editItems(() => { this.s.custom = false; }); }
+  useItems(names) {
+    this.editItems(() => {
+      this.s.items = blankItems(this.s.players.length, names.slice(0, MAX_ITEMS));
+      this.s.custom = false;
+    });
   }
 
   begin() {
     const { s } = this;
-    if (!this.isHost() || s.phase !== 'lobby' || s.players.length < MIN_PLAYERS) return false;
+    if (!this.isHost() || s.phase !== 'lobby' || s.players.length < MIN_PLAYERS || this.problems().length) return false;
     s.game = this.gameId;
     s.turns = this.games[s.game].turns(s.players.length);
     this.openTurn();
@@ -243,6 +265,8 @@ export class Room {
       return;
     }
     if (from !== next.host && next.host === this.me.id && !old) this.holdUntil = this.now() + T.settle;
+    // 自己當房主時斷線、別人已接手：自己那份沒人收到，以新的為準，不算竄改
+    if (old?.host === this.me.id && next.epoch > old.epoch && !this.my?.turns.some((t) => t?.sealed)) this.setup = null;
     this.s = structuredClone(next);
     if (from === next.host) this.heardHost(hostTime);
     else {
@@ -390,6 +414,9 @@ export class Room {
       return;
     }
     try {
+      const setup = startChain(s);
+      if (this.setup?.round === s.round && this.setup.hash !== setup) throw new Error('setup-changed');
+      this.setup = { round: s.round, hash: setup };
       this.result = replay(s, this.game());
       if (s.digest !== null && s.digest !== this.result.digest) throw new Error('digest');
       if (this.my?.round === s.round) this.checkMine();
@@ -466,8 +493,8 @@ export class Room {
   requota() {
     const { s } = this;
     const n = s.players.length;
-    const a = s.custom ? Math.min(s.quota[0], n) : Math.ceil(n / 2);
-    s.quota = [a, n - a];
+    // 房主手動改過名額就保留，由畫面提示差幾個；沒改過就跟著人數平均分。
+    if (!s.custom) evenCounts(n, s.items.length).forEach((c, i) => { s.items[i].count = c; });
   }
 
   clearTurn() {
@@ -639,7 +666,7 @@ export class Room {
     this.mode = 'join';
     this.s = {
       v: 1, room: this.code, epoch: 1, rev: 1, host: this.me.id, round: 1, phase: 'lobby',
-      players: [{ id: this.me.id, name: cleanName(this.me.name), cat: this.freeCat() }], quota: [1, 0], custom: false,
+      players: [{ id: this.me.id, name: cleanName(this.me.name), cat: this.freeCat() }], items: blankItems(1), custom: false,
       game: this.gameId, turns: 1, at: now, until: 0,
       commits: {}, placed: [], acks: [], contributors: null, reveals: {}, log: [], digest: null,
     };
@@ -648,6 +675,6 @@ export class Room {
 
   save() {
     if (this.closed || !this.s) return;
-    this.store?.save({ s: this.s, my: this.my, offset: this.offset, mode: this.mode, fault: this.fault, name: this.me.name });
+    this.store?.save({ s: this.s, my: this.my, offset: this.offset, mode: this.mode, fault: this.fault, setup: this.setup, name: this.me.name });
   }
 }

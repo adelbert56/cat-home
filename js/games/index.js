@@ -10,7 +10,7 @@
 //   validMove(board, id, move)          這一招合不合法；move 是可轉成 JSON 的小物件
 //   autoMove(board, id, rng)            逾時或斷線時的代選，回傳 null 表示不出招
 //   apply(board, { turn, moves, rng })  全員一起揭曉後的新局面
-//   finish(board, { rng, quota, players })  { dealt: { 玩家編號: 0 或 1 }, ...其他要給畫面的資料 }，數量必須符合名額
+//   finish(board, { rng, quota, players })  { dealt: { 玩家編號: 第幾項 }, ...其他要給畫面的資料 }，數量必須符合名額
 //   mount(el, api)                      畫面，回傳 { update(view), destroy() }；規則測試不會用到
 import { rules } from './cats/rules.js';
 import { mount } from './cats/view.js';

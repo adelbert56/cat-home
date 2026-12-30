@@ -11,7 +11,7 @@ export const placeholder = {
   autoMove: (board, id, rng) => ({ n: 1 + rng.int(board.choices) }),
   apply: (board, { moves }) => ({ ...board, history: [...board.history, moves] }),
   finish: (board, { rng, quota, players }) => {
-    const slots = rng.shuffle([...Array(quota[0]).fill(0), ...Array(quota[1]).fill(1)]);
+    const slots = rng.shuffle(quota.flatMap((n, i) => Array(n).fill(i)));
     return { dealt: Object.fromEntries(players.map((id, i) => [id, slots[i]])) };
   },
 };

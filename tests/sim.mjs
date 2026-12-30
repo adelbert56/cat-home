@@ -70,9 +70,11 @@ export function world({ code = 'AB2C', turns = 2, rules = null } = {}) {
       w.run(100);
     }
   };
+  w.items = (node, counts) => counts.forEach((c, i) => node.room.setCount(i, c));
   w.party = (n, opt = {}) => {
     const first = w.add(0, 'create', { skew: opt.skew?.[0] });
     w.run(2500);
+    if (opt.items !== null) first.room.useItems(opt.items ?? ['2/4-7', '2/8-10']);
     const rest = Array.from({ length: n - 1 }, (_, i) => w.add(i + 1, 'join', { skew: opt.skew?.[i + 1] }));
     w.run(2500);
     return [first, ...rest];

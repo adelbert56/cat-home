@@ -64,6 +64,9 @@ function baseBridges(n, rng) {
   return rng.shuffle(Array.from({ length: gaps }, (_, i) => i)).slice(0, low + rng.int(extra + 1));
 }
 
+// 名額攤開成一張張籤：[2, 1] 變成 [0, 0, 1]
+const slots = (quota) => quota.flatMap((n, i) => Array(n).fill(i));
+
 const isKeys = (m) => Array.isArray(m?.keys) && m.keys.length === 2 && m.keys.every((k) => /^[0-9a-f]{64}$/.test(k))
   && Object.keys(m).length === 1;
 
@@ -132,9 +135,9 @@ export const rules = {
     }));
     let { lamp } = board;
     if (floor === LAMP_FLOOR) {
-      // 先抽門，再從全部名額裡抽一個給它；其餘的門到最後才決定。
+      // 先抽門，再從全部名額裡抽一個項目給它；其餘的門到最後才決定。
       const door = rng.int(board.players.length);
-      lamp = { door, prize: rng.int(board.players.length) < board.quota[0] ? 0 : 1 };
+      lamp = { door, prize: slots(board.quota)[rng.int(board.players.length)] };
     }
     const planks = board.planks.map((list, f) => (f === floor ? r.live.map((g) => ({ g, fresh: r.built.includes(g) })) : list));
     return {
@@ -146,7 +149,7 @@ export const rules = {
   finish(board, { rng, quota }) {
     const left = [...quota];
     left[board.lamp.prize] -= 1;
-    const rest = rng.shuffle([...Array(left[0]).fill(0), ...Array(left[1]).fill(1)]);
+    const rest = rng.shuffle(slots(left));
     const doors = board.order.map((_, i) => (i === board.lamp.door ? board.lamp.prize : rest.pop()));
     return { dealt: Object.fromEntries(board.order.map((id, l) => [id, doors[l]])), doors };
   },

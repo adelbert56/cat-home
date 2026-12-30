@@ -8,6 +8,9 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#14213f">
 <title>貓咪回家</title>
+<meta name="description" content="2 到 12 人連線抽籤：每人一隻貓，偷偷搭橋、拆橋，走到哪扇門就抽到哪一項。要抽什麼由房主決定。">
+<meta property="og:title" content="貓咪回家">
+<meta property="og:description" content="2 到 12 人連線抽籤，要抽什麼由房主決定。">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/cats.css">
@@ -24,7 +27,7 @@
 <main>
   <section id="home" hidden>
     <div class="roof" aria-hidden="true"><img src="assets/cats/tuxedo-climb.webp" alt=""><img src="assets/cats/orange-climb.webp" alt=""><img src="assets/cats/stripe-climb.webp" alt=""></div>
-    <p class="intro">每人一隻貓，5 層樓偷偷搭橋、拆橋、丟魚乾，走到哪扇門就抽到哪個時段。</p>
+    <p class="intro">每人一隻貓，5 層樓偷偷搭橋、拆橋、丟魚乾，走到哪扇門就抽到哪一項。</p>
     <form id="form" novalidate>
       <label for="name">你的暱稱</label>
       <input id="name" name="name" autocomplete="nickname" maxlength="32" placeholder="最多 8 個字" aria-describedby="error">
@@ -55,31 +58,61 @@
 
   <section id="lobby" hidden>
     <div class="grid">
+      <div class="card setup" id="setup">
+        <div id="host-setup">
+          <ol class="steps" id="steps">
+            <li><button type="button" data-step="1">項目</button></li>
+            <li><button type="button" data-step="2">名額</button></li>
+            <li><button type="button" data-step="3">開始</button></li>
+          </ol>
+          <div data-panel="1">
+            <h2>這次要抽什麼？</h2>
+            <p class="note">自己填，或帶入範本再改。每項最多 8 個字。</p>
+            <div class="chips" id="templates"></div>
+            <div id="item-names" class="item-names"></div>
+            <div class="row">
+              <button id="add-item" type="button">新增一項</button>
+              <button type="button" class="next" data-go="2">下一步</button>
+            </div>
+          </div>
+          <div data-panel="2">
+            <h2>每項幾個人？</h2>
+            <p class="note" id="count-note"></p>
+            <div id="item-counts" class="item-counts"></div>
+            <div class="row">
+              <button id="even" type="button">平均分配</button>
+              <button type="button" class="next" data-go="3">下一步</button>
+            </div>
+          </div>
+          <div data-panel="3">
+            <h2>等大家到齊就開始</h2>
+            <p class="note">開始後就不能再加入，只能觀看，項目也不能再改。</p>
+          </div>
+        </div>
+        <div id="guest-setup">
+          <h2 id="guest-title" role="status"></h2>
+        </div>
+        <ul id="items-view" class="items-view"></ul>
+        <div id="host-begin">
+          <div id="missing" class="missing" role="status"></div>
+          <button id="begin" class="primary" type="button">人到齊了，開始</button>
+        </div>
+        <p id="lobby-note" class="note" role="status"></p>
+        <button id="sit" class="primary" type="button" hidden>加入這一局</button>
+      </div>
       <div class="card invite">
         <h2>邀請大家加入</h2>
         <p class="big-code" id="big-code"></p>
         <div id="qr" class="qr" role="img" aria-label="加入房間的 QR Code"></div>
         <button id="copy-link" type="button">複製邀請連結</button>
       </div>
-      <div class="card">
+      <div class="card crowd">
         <h2>已經到的人 <span id="count" class="count"></span></h2>
         <ul id="people" class="people"></ul>
         <div id="wardrobe">
           <h2>換一隻貓</h2>
           <div id="cats-pick" class="cats-pick"></div>
         </div>
-        <h2>兩個時段的名額</h2>
-        <div class="quota">
-          <div><span class="slot">2/4-7</span><strong id="q0"></strong></div>
-          <div class="steps" id="steps">
-            <button type="button" id="less" aria-label="2/4-7 減 1 人，2/8-10 加 1 人">−</button>
-            <button type="button" id="more" aria-label="2/4-7 加 1 人，2/8-10 減 1 人">＋</button>
-          </div>
-          <div><span class="slot">2/8-10</span><strong id="q1"></strong></div>
-        </div>
-        <p id="lobby-note" class="note" role="status"></p>
-        <button id="begin" class="primary" type="button">人到齊了，開始</button>
-        <button id="sit" class="primary" type="button" hidden>加入這一局</button>
       </div>
     </div>
   </section>
@@ -88,10 +121,7 @@
     <div id="stage"></div>
     <div id="result-home" hidden>
       <div id="result" hidden>
-        <div class="lists">
-          <section><h2>2/4-7</h2><ul id="r0"></ul></section>
-          <section class="b"><h2>2/8-10</h2><ul id="r1"></ul></section>
-        </div>
+        <div class="lists" id="lists"></div>
         <p id="forfeit" class="note" hidden></p>
         <div class="row">
           <button id="copy-result" type="button">複製名單</button>

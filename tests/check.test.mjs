@@ -43,7 +43,12 @@ test('狀態檢查抓得到壞欄位', () => {
   const good = host.room.s;
   assert.ok(isState(good));
   const bad = (f) => { const s = structuredClone(good); f(s); assert.equal(isState(s), false, f.toString()); };
-  bad((s) => { s.quota = [1, 1]; });
+  bad((s) => { s.items = [{ name: '一項', count: 3 }]; });
+  bad((s) => { s.items[0].name = '九個字的項目名稱啊'; });
+  bad((s) => { s.items[0].count = -1; });
+  bad((s) => { s.items = null; });
+  bad((s) => { s.phase = 'pick'; s.items[0].name = ''; });
+  bad((s) => { s.phase = 'pick'; s.items[0].count += 1; });
   bad((s) => { s.players[1].name = s.players[0].name; });
   bad((s) => { s.players[1].id = s.players[0].id; });
   bad((s) => { s.phase = 'x'; });

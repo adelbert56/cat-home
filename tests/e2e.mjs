@@ -39,12 +39,20 @@ const shot = async (page, name) => {
 const visible = (loc, timeout = 15000) => loc.waitFor({ state: 'visible', timeout });
 const count = (page, n) => page.waitForFunction((x) => !document.getElementById('lobby').hidden && document.getElementById('count').textContent === `${x} 人`, n, { timeout: 30000 });
 
-async function open(ctxs, name, opt) {
+// 房主照引導填項目：名稱、下一步、名額、下一步
+async function fillItems(p, names) {
+  while (await p.locator('#item-names input').count() < names.length) await p.click('#add-item');
+  for (const [i, name] of names.entries()) await p.locator('#item-names input').nth(i).fill(name);
+  await p.click('[data-go="2"]');
+  await p.click('[data-go="3"]');
+}
+async function open(ctxs, name, opt = {}) {
   const p = await device(ctxs, opt);
   await p.fill('#name', name);
   await p.click('[data-act=create]');
   await visible(p.locator('#lobby'));
   p.code = await p.textContent('#big-code');
+  if (opt.items !== null) await fillItems(p, opt.items ?? ['洗碗', '倒垃圾']);
   return p;
 }
 async function join(ctxs, code, name, opt = {}) {
@@ -56,8 +64,8 @@ async function join(ctxs, code, name, opt = {}) {
 const outcome = async (p) => {
   await visible(p.locator('#result'), 60000);
   return p.evaluate(() => ({
-    a: [...document.querySelectorAll('#r0 li')].map((x) => x.textContent.replace('（你）', '')),
-    b: [...document.querySelectorAll('#r1 li')].map((x) => x.textContent.replace('（你）', '')),
+    lists: [...document.querySelectorAll('#lists section')].map((x) => [x.querySelector('h2').textContent,
+      [...x.querySelectorAll('li')].map((y) => y.textContent.replace('（你）', ''))]),
     code: document.getElementById('verified').textContent.match(/驗算碼 (\w+)/)[1],
     forfeit: !document.getElementById('forfeit').hidden,
   }));
@@ -66,6 +74,7 @@ const agree = async (pages) => {
   const all = await Promise.all(pages.map(outcome));
   all.forEach((x) => assert.deepEqual(x, all[0]));
   assert.equal(all[0].forfeit, false);
+  all[0].total = all[0].lists.reduce((n, [, x]) => n + x.length, 0);
   pages.forEach((p) => assert.deepEqual(p.errors, []));
   return all[0];
 };
@@ -94,6 +103,14 @@ async function layout(p, name) {
     for (const b of document.querySelectorAll('.acts:not([hidden]) button, .big:not([hidden])')) {
       if (box(b).bottom > innerHeight || box(b).height < 44) out.push(`按鈕看不到或太小：${b.textContent}`);
     }
+    const signs = [...document.querySelectorAll('.sign')];
+    signs.forEach((x, i) => {
+      const a = box(x);
+      if (x.scrollWidth > x.clientWidth + 1) out.push(`招牌放不下：${x.textContent}`);
+      if (a.left < edge[0] - 1 || a.right > edge[1] + 1) out.push(`招牌被切：${x.textContent}`);
+      signs.slice(i + 1).forEach((y) => { const b = box(y); if (a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top && b.bottom > a.top) out.push(`招牌重疊：${x.textContent}、${y.textContent}`); });
+      document.querySelectorAll('.tag').forEach((t) => { const b = box(t); if (a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1) out.push(`招牌蓋到名牌：${x.textContent}、${t.textContent}`); });
+    });
     if (document.documentElement.scrollWidth > innerWidth) out.push('水平捲動');
     return out;
   });
@@ -118,10 +135,10 @@ async function playFloors(pages, from = 1, hook = null) {
 }
 
 // 指定人數玩完整場，並在三種寬度檢查版面與截圖
-const full = (n) => async (c) => {
+const full = (n, items) => async (c) => {
   const label = (i) => `${n}人-${SIZES[i].width}`;
   const names = ['阿凱', '小安', '名字很長的八個字', '米米', 'Alexande', '小雨', '阿哲'];
-  const host = await open(c, names[0], { viewport: SIZES[0] });
+  const host = await open(c, names[0], { viewport: SIZES[0], items });
   const pages = [host];
   for (let i = 1; i < n; i += 1) pages.push(await join(c, host.code, names[i] ?? `旅客${i + 1}`, { viewport: SIZES[i % 3] }));
   await Promise.all(pages.map((p) => count(p, n)));
@@ -143,7 +160,8 @@ const full = (n) => async (c) => {
     }));
   });
   const r = await agree(pages);
-  assert.deepEqual([r.a.length, r.b.length], [Math.ceil(n / 2), Math.floor(n / 2)]);
+  const want = items.map((name, i) => [name, Math.floor(n / items.length) + (i < n % items.length ? 1 : 0)]).filter(([, k]) => k);
+  assert.deepEqual(r.lists.map(([name, x]) => [name, x.length]), want);
   await Promise.all(cams.map(async (p, i) => { await layout(p, `${label(i)} 開獎`); p.full = true; await shot(p, `${label(i)}-5開獎`); }));
   if (fake) {
     const topic = `realtime:ladderdraw:${host.code}`;
@@ -154,11 +172,65 @@ const full = (n) => async (c) => {
 };
 
 const cases = {
-  n2: full(2),
-  n3: full(3),
-  n6: full(6),
-  n7: full(7),
-  n12: full(12),
+  n2: full(2, ['2/4-7', '2/8-10']),
+  n3: full(3, ['洗碗', '倒垃圾', '休息']),
+  n6: full(6, ['打掃一樓的大客廳', '負責晚餐的洗碗組', '倒垃圾與資源回收', 'WWWWMMMM', '<b>粗</b', '休息']),
+  n7: full(7, ['頭獎', '二獎', '再接再厲']),
+  n12: full(12, ['打掃一樓的大客廳', '負責晚餐的洗碗組', '倒垃圾與資源回收', 'Alexande', '<i>&"</i', '休息']),
+
+  // 新房間空白、三步引導、缺什麼、範本、上次的項目
+  async setup(c) {
+    const host = await open(c, '阿凱', { items: null });
+    host.full = true;
+    const guest = await join(c, host.code, '小安');
+    await Promise.all([host, guest].map((p) => count(p, 2)));
+    const problems = () => host.locator('#missing button').allTextContents();
+    const inputs = host.locator('#item-names input');
+    assert.deepEqual(await inputs.evaluateAll((x) => x.map((i) => [i.value, i.placeholder])), [['', '例如：洗碗'], ['', '例如：倒垃圾']]);
+    assert.deepEqual(await problems(), ['第 1 項還沒填名稱', '第 2 項還沒填名稱']);
+    assert.ok(await host.locator('#begin').isDisabled() && await host.locator('[data-go="2"]').isDisabled());
+    assert.equal(await host.getByText('用上次的項目').count(), 0);
+    assert.equal(await guest.textContent('#guest-title'), '房主正在設定這次要抽什麼');
+    await shot(host, '設定-360-1全空白');
+    await inputs.nth(0).pressSequentially('掃地');
+    await guest.waitForFunction(() => document.getElementById('items-view').textContent.includes('掃地'));
+    assert.deepEqual(await problems(), ['第 2 項還沒填名稱']);
+    assert.ok(await host.locator('#begin').isDisabled());
+    await shot(host, '設定-360-2只填一項');
+    await shot(guest, '設定-360-2其他玩家');
+    await host.getByRole('button', { name: '抽獎' }).click();
+    assert.deepEqual(await inputs.evaluateAll((x) => x.map((i) => i.value)), ['頭獎', '二獎', '再接再厲']);
+    await inputs.nth(2).fill('謝謝<b>');
+    await host.click('[data-go="2"]');
+    await shot(host, '設定-360-3範本帶入後改名額');
+    await host.click('[aria-label="二獎 減 1 人"]');
+    assert.deepEqual(await problems(), ['名額還少 1 個']);
+    await host.click('[data-step="1"]');
+    await host.locator('#missing button').click();
+    assert.equal(await host.evaluate(() => document.activeElement.closest('#item-counts') !== null), true);
+    await host.click('#even');
+    await host.click('[data-go="3"]');
+    assert.equal(await host.locator('.steps .done').count(), 2);
+    assert.ok(await host.locator('#begin').isEnabled());
+    await shot(host, '設定-360-4可以開始');
+    assert.match(await guest.textContent('#items-view'), /頭獎　1 人二獎　1 人謝謝<b>　0 人/);
+    await host.click('#begin');
+    await playFloors([host, guest]);
+    const r = await agree([host, guest]);
+    assert.deepEqual(r.lists.map(([x]) => x), ['頭獎', '二獎']);
+    await host.click('#again');
+    await count(host, 2);
+    assert.ok(await host.locator('#begin').isEnabled());
+    // 新房間不自動帶入，但有按鈕
+    await host.click('#leave');
+    await host.click('[data-act=create]');
+    await visible(host.locator('#lobby'));
+    assert.deepEqual(await inputs.evaluateAll((x) => x.map((i) => i.value)), ['', '']);
+    await host.getByText('用上次的項目').click();
+    assert.deepEqual(await inputs.evaluateAll((x) => x.map((i) => i.value)), ['頭獎', '二獎', '謝謝<b>']);
+    const wide = await open(c, '桌機', { viewport: DESK, items: null });
+    await shot(wide, '設定-1440-1全空白');
+  },
 
   // 三台裝置、手動輸入房號、名額、暱稱當純文字、換貓、再來一局
   async lobby(c) {
@@ -173,10 +245,13 @@ const cases = {
     await a.press('#code', 'Enter');
     await Promise.all([host, b, a].map((p) => count(p, 3)));
     assert.equal(await a.locator('#people i').count(), 0);
-    assert.equal(await host.textContent('#q0'), '2 人');
-    assert.ok(await b.locator('#begin').isHidden());
-    await host.click('#less');
-    await b.waitForFunction(() => document.getElementById('q0').textContent === '1 人');
+    const view = () => b.textContent('#items-view');
+    assert.equal(await view(), '洗碗　2 人倒垃圾　1 人');
+    assert.ok(await b.locator('#begin').isHidden() && await b.locator('#host-setup').isHidden());
+    await host.click('[data-step="2"]');
+    await host.click('[aria-label="洗碗 減 1 人"]');
+    await host.click('[aria-label="倒垃圾 加 1 人"]');
+    await b.waitForFunction(() => document.getElementById('items-view').textContent === '洗碗　1 人倒垃圾　2 人');
     const free = b.locator('#cats-pick button:enabled').first();
     const cat = await free.locator('img').getAttribute('alt');
     await free.click();
@@ -184,7 +259,7 @@ const cases = {
     await host.click('#begin');
     await playFloors([host, b, a]);
     const r = await agree([host, b, a]);
-    assert.deepEqual([r.a.length, r.b.length], [1, 2]);
+    assert.deepEqual(r.lists.map(([, x]) => x.length), [1, 2]);
     await host.click('#again');
     await Promise.all([host, b, a].map((p) => count(p, 3)));
     await host.click('#begin');
@@ -198,6 +273,7 @@ const cases = {
     await lost.click('[data-act=create]');
     await visible(lost.locator('#lobby'));
     const code = await lost.textContent('#big-code');
+    await fillItems(lost, ['甲', '乙']);
     const dup = await join(c, code, '迷路');
     await dup.waitForFunction(() => document.getElementById('error').textContent.includes('已經有人用了'));
     await shot(dup, 'error-name-360');
@@ -256,7 +332,7 @@ const cases = {
     await b.waitForFunction(() => document.querySelectorAll('.cat').length === 3, null, { timeout: 15000 });
     await playFloors([host, b, d], 3);
     const r = await agree([host, b, d]);
-    assert.equal(r.a.length + r.b.length, 3);
+    assert.equal(r.total, 3);
   },
 
   // 不經過任何服務：同一個瀏覽器的分頁互連，順便開「減少動態效果」
@@ -265,6 +341,7 @@ const cases = {
     await p.fill('#name', '甲');
     await p.click('[data-act=create]');
     await count(p, 1);
+    await fillItems(p, ['甲', '乙']);
     const q = await c[0].newPage();
     q.errors = [];
     await q.goto(`${site.url}?net=local&room=${await p.textContent('#big-code')}`);
@@ -302,7 +379,7 @@ const cases = {
     console.log(`  接手花了 ${((Date.now() - t) / 1000).toFixed(1)} 秒`);
     await playFloors([b, d], 2);
     const r = await agree([b, d]);
-    assert.equal(r.a.length + r.b.length, 3);
+    assert.equal(r.total, 3);
     assert.ok(await b.locator('#again').isVisible());
   },
 };

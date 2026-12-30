@@ -60,22 +60,26 @@ test('出招後不能反悔；不合法的招式不收', () => {
   same(all);
 });
 
-test('名額：預設平均、奇數時第一時段多 1，改過之後合計仍等於人數', () => {
+test('名額：跟著人數平均分；手動改過就保留並擋住開始，按平均分配可恢復', () => {
   const w = world();
   const all = w.party(5);
-  const q = () => all[0].room.s.quota;
+  const host = all[0].room;
+  const q = () => host.s.items.map((x) => x.count);
   assert.deepEqual(q(), [3, 2]);
-  all[0].room.setQuota(1);
-  assert.deepEqual(q(), [1, 4]);
-  all[0].room.setQuota(99);
-  assert.deepEqual(q(), [5, 0]);
+  all[1].room.setCount(0, 5);
+  assert.deepEqual(q(), [3, 2]);
+  w.items(all[0], [1, 4]);
   all[4].room.leave();
   w.run(500);
-  assert.deepEqual(q(), [4, 0]);
-  all[1].room.setQuota(2);
-  assert.deepEqual(q(), [4, 0]);
-  all[0].room.setQuota(1);
-  all[0].room.begin();
+  assert.deepEqual(q(), [1, 4]);
+  assert.deepEqual(host.problems().map((p) => p.text), ['名額多了 1 個']);
+  assert.equal(host.begin(), false);
+  host.setCount(1, 2);
+  assert.deepEqual(host.problems().map((p) => p.text), ['名額還少 1 個']);
+  host.splitEvenly();
+  assert.deepEqual(q(), [2, 2]);
+  w.items(all[0], [1, 3]);
+  assert.ok(host.begin());
   w.done();
   assert.deepEqual(counts(all[1]), [1, 3]);
 });
@@ -229,7 +233,7 @@ test('等候室：房主重新整理後仍是房主；斷線太久的人被移�
   w.link(all[2], false);
   w.run(17000);
   assert.equal(names(host).length, 2);
-  assert.deepEqual(host.room.s.quota, [1, 1]);
+  assert.deepEqual(host.room.s.items.map((x) => x.count), [1, 1]);
   w.link(all[2], true);
   w.run(2000);
   assert.equal(names(host).length, 3);
@@ -238,7 +242,7 @@ test('等候室：房主重新整理後仍是房主；斷線太久的人被移�
 test('再來一局：清掉上一局的一切，亂數全部換新，觀戰者可加入', () => {
   const w = world({ turns: 2 });
   const all = w.party(3);
-  all[0].room.setQuota(1);
+  w.items(all[0], [1, 2]);
   all[0].room.begin();
   w.run(500);
   const late = w.add(8, 'watch', { name: '觀眾' });
@@ -256,7 +260,9 @@ test('再來一局：清掉上一局的一切，亂數全部換新，觀戰者�
   }
   late.room.play('觀眾');
   w.run(1500);
-  assert.deepEqual(all[0].room.s.quota, [1, 3]);
+  assert.deepEqual(all[0].room.s.items, [{ name: '2/4-7', count: 1 }, { name: '2/8-10', count: 2 }]);
+  assert.equal(all[0].room.begin(), false);
+  all[0].room.setCount(1, 3);
   all[0].room.begin();
   w.done();
   same([...all, late]);
@@ -315,7 +321,8 @@ const cheat = (label, mutate, expected) => test(label, () => {
 });
 cheat('房主竄改結果摘要：其他裝置顯示錯誤', (s) => { if (s.log.length) s.digest = 'a'.repeat(64); }, 'digest');
 cheat('房主竄改別人的亂數：其他裝置顯示錯誤', (s) => { if (s.log.length) s.log[0].reveals[ID(1)].seed = 'b'.repeat(64); }, 'bad-reveal');
-cheat('房主竄改名額：其他裝置顯示錯誤', (s) => { if (s.log.length) s.quota = [0, 3]; }, 'digest');
+cheat('開始後房主改名額：其他裝置顯示錯誤', (s) => { if (s.log.length) { s.items[0].count = 1; s.items[1].count = 2; } }, 'setup-changed');
+cheat('開始後房主改項目名稱：其他裝置顯示錯誤', (s) => { if (s.log.length) s.items[0].name = '別的'; }, 'setup-changed');
 
 test('房主把別人的承諾換掉：當事人拒絕公開並顯示錯誤', () => {
   const w = world({ turns: 1 });

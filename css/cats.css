@@ -36,8 +36,8 @@
 .door.open { box-shadow: 0 0 60px 20px #ffc24a99; }
 .door.open .leaf { transform: rotateY(-108deg); }
 .sign { z-index: 7; transform: translate(-50%, -50%); font-weight: 900; font-size: 43px; line-height: 1; padding: 12px 9px; border-radius: 6px; color: #14213f; white-space: nowrap; box-shadow: 4px 6px 0 #0007; animation: pop-sign .45s; }
-.sign.a { background: #f3b62b; }
-.sign.b { background: #9fe0c4; }
+.sign.small { font-size: 34px; }
+.sign.wrap { width: max-content; max-width: 154px; white-space: normal; overflow-wrap: anywhere; text-align: center; line-height: 1.1; padding: 8px; }
 @keyframes pop-sign { from { scale: 0; } 70% { scale: 1.15; } }
 .lamp { z-index: 6; top: 1205px; width: 92px; transform: translate(-50%, 0); filter: drop-shadow(0 0 32px #ffd25e) drop-shadow(0 0 60px #ffb52e); animation: pop-sign .5s; }
 

@@ -8,7 +8,8 @@ import { ID } from './sim.mjs';
 // 手工組一場合法的紀錄；chain 由已完成的部分重播取得。
 function played({ n = 4, quota, turns = 1, missing = [], move = () => ({ n: 1 }) }) {
   const s = {
-    room: 'AB2C', round: 1, game: 'placeholder', turns, quota: quota ?? [Math.ceil(n / 2), Math.floor(n / 2)],
+    room: 'AB2C', round: 1, game: 'placeholder', turns,
+    items: (quota ?? [Math.ceil(n / 2), Math.floor(n / 2)]).map((count, i) => ({ name: `項目${i}`, count })),
     players: Array.from({ length: n }, (_, i) => ({ id: ID(i), name: `玩家${i}` })), log: [],
   };
   for (let turn = 0; turn < turns; turn += 1) {

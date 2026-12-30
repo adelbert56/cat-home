@@ -151,7 +151,6 @@ for (const [turn, label] of [[3, '第 3 層'], [5, '第 5 層']]) {
   test(`${label}鎖定前，任何裝置都推不出尚未公開的獎項`, () => {
     const w = world({ rules });
     const all = w.party(4);
-    all[0].room.setQuota(2);
     all[0].room.begin();
     w.until(() => all.every((x) => x.room.s.phase === 'pick' && x.room.turn() === turn));
     all.forEach((x) => x.room.move(null));

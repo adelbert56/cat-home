@@ -6,7 +6,11 @@ const H = 1536;
 const LX = [64, 266, 402, 580, 733, 924];
 const DX = [[46, 156], [208, 325], [379, 486], [536, 649], [709, 819], [876, 988]];
 const SY = [165, 370, 580, 790, 985, 1090];
-const SLOTS = ['2/4-7', '2/8-10'];
+// 招牌字級：漢字算 1 個字寬，英數算 0.6
+const signSize = (text) => {
+  const units = [...text].reduce((a, c) => a + (/[\x20-\x7e]/.test(c) ? 0.6 : 1), 0);
+  return units <= 3.7 ? '' : units <= 4.3 ? ' small' : ' small wrap';
+};
 const LABEL = {
   'plank-1': ['往左搭橋', 'plank'], saw0: ['拆身邊的橋', 'saw'], plank1: ['往右搭橋', 'plank'],
   'fish-1': ['魚乾\n換左邊第 2 隻', 'fish'], sleep0: ['裝睡不動', 'mask'], fish1: ['魚乾\n換右邊第 2 隻', 'fish'],
@@ -81,6 +85,7 @@ export function mount(root, api) {
     if (note.textContent !== s) note.textContent = s;
   };
   const player = (id) => v.players.find((p) => p.id === id);
+  const itemName = (i) => v.items[i].name;
   const nameOf = (id) => (id === v.me ? '你' : player(id).name);
 
   // ---- 鏡頭 ----
@@ -95,7 +100,8 @@ export function mount(root, api) {
     const fit = Math.min(sw / wide, sh / H);
     let s;
     if (look.all) s = fit;
-    else if (lane.x.length <= 6) s = Math.max(fit, Math.min(sw / wide, sh / 820));
+    else if (lane.x.length === 6) s = Math.max(fit, Math.min(sw / wide, 0.34)); // 和樣本一樣看整棟，手機太矮才跟著走
+    else if (lane.x.length < 6) s = Math.max(fit, Math.min(sw / wide, sh / 820));
     else s = sw / wide >= 0.3 ? fit : Math.max(sh / H, sw / 1024); // 手機放不下兩棟時，左右跟著自己的貓
     const vw = sw / s;
     const vh = sh / s;
@@ -150,7 +156,7 @@ export function mount(root, api) {
     return p;
   }
   function sign(i, prize, y) {
-    const s = el('div', `sign ${prize ? 'b' : 'a'}`, world, SLOTS[prize]);
+    const s = el('div', `sign item${prize}${signSize(itemName(prize))}`, world, itemName(prize));
     const x = (lane.doors[i].box[0] + lane.doors[i].box[1]) / 2;
     const half = s.offsetWidth / 2 + 4;
     s.style.left = `${clamp(x, lane.left + half, lane.right - half)}px`;
@@ -235,7 +241,7 @@ export function mount(root, api) {
 
   function act(step, last, board, k, mine) {
     if (step.kind === 'start') {
-      say('大家都爬上屋頂了', '門後面藏著 2/4-7 或 2/8-10，走到哪扇就是哪個。');
+      say('大家都爬上屋頂了', `門後面藏著${v.items.filter((x) => x.count).length > 3 ? '不同的項目' : ` ${v.items.filter((x) => x.count).map((x) => x.name).join('、')}`}，走到哪扇就是哪個。`);
       followMe(board.order, SY[0]);
       requestAnimationFrame(() => { if (mine === token) board.order.forEach((id, l) => put(id, lane.x[l], SY[0], k)); });
       return;
@@ -316,7 +322,7 @@ export function mount(root, api) {
       const { door } = last.lamp;
       camera({ all: false, x: lane.x[door], y: H });
       lamp(last.lamp);
-      say(`有一扇門亮了，是 ${SLOTS[last.lamp.prize]}`, '還剩 2 層，要搶還是要躲？');
+      say(`有一扇門亮了，是「${itemName(last.lamp.prize)}」`, '還剩 2 層，要搶還是要躲？');
       setTimeout(() => { if (mine === token) followMe(board.order, SY[floor + 1]); }, 1900 * k);
     } else if (step.kind === 'home') {
       world.querySelectorAll('.lamp, .lit').forEach((x) => x.remove());
@@ -341,7 +347,7 @@ export function mount(root, api) {
   function finalWords(order) {
     const { prizes } = v.outcome;
     const mine = prizes[v.me];
-    if (mine !== undefined) say(`你抽到 ${SLOTS[mine]}`, '所有貓都到家了。');
+    if (mine !== undefined) say(`你抽到「${itemName(mine)}」`, '所有貓都到家了。');
     else say('所有貓都到家了', v.outcome.forfeits.includes(v.me) ? '你沒有公開亂數，這局視同棄權。' : '');
     followMe(order, H);
   }
