@@ -15,6 +15,7 @@
 @keyframes hop { 50% { transform: translateY(-110px) rotate(8deg); } }
 .tag { position: absolute; width: max-content; background: #fff6df; color: #14213f; font-weight: 800; font-size: 34px; line-height: 1.08; padding: 7px 12px; border-radius: 6px; box-shadow: 3px 4px 0 #0006; text-align: center; z-index: 4; }
 .tag.long { font-size: 29px; padding: 6px 8px; max-width: 134px; overflow-wrap: anywhere; }
+.tag.long.latin { font-size: 25px; }
 .tag.ready { background: #9fe0c4; }
 .tag.ready::after { content: " ✓" / "已出招"; }
 .cat.me { z-index: 6; }
@@ -60,7 +61,7 @@
 .moves li { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 4px; font-size: .85rem; line-height: 1.2; background: #1f2f57; border-radius: 6px; padding: 3px 7px; min-height: 2.6rem; }
 .moves li span { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .moves li b { font-size: .95rem; grid-row: 2; grid-column: 1; }
-.moves li img { width: 24px; height: 16px; object-fit: contain; grid-row: 2; grid-column: 2; }
+.moves li img { width: 30px; height: 22px; padding: 2px; background: #fff6df; border-radius: 4px; object-fit: contain; grid-row: 2; grid-column: 2; }
 .moves li.me { outline: 2px solid #d9402f; }
 
 @media (min-width: 820px) {

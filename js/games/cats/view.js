@@ -96,7 +96,7 @@ export function mount(root, api) {
     let s;
     if (look.all) s = fit;
     else if (lane.x.length <= 6) s = Math.max(fit, Math.min(sw / wide, sh / 820));
-    else s = sw / wide >= 0.3 ? fit : sh / H; // 手機放不下兩棟時，左右跟著自己的貓
+    else s = sw / wide >= 0.3 ? fit : Math.max(sh / H, sw / 1024); // 手機放不下兩棟時，左右跟著自己的貓
     const vw = sw / s;
     const vh = sh / s;
     const left = wide <= vw ? lane.left - (vw - wide) / 2 : clamp(look.x - vw / 2, lane.left, lane.right - vw);
@@ -169,6 +169,7 @@ export function mount(root, api) {
     lane = lanes(v.players.length);
     world.replaceChildren();
     world.style.clipPath = `inset(0 ${2048 - lane.right}px 0 ${lane.left}px round 14px)`;
+    world.dataset.edges = `${lane.left} ${lane.right}`; // 給版面測試用
     el('div', 'bld', world);
     if (v.players.length > 6) el('div', 'bld two', world);
     doorEls = lane.doors.map(({ box, flip, src }) => {
@@ -185,7 +186,7 @@ export function mount(root, api) {
       const body = el('div', 'b', box);
       const img = image(catImage(player(id).cat, 'climb'), body);
       const name = nameOf(id);
-      const tag = el('div', `tag${[...name].length > 3 ? ' long' : ''}`, box, name);
+      const tag = el('div', `tag${[...name].length > 3 ? ' long' : ''}${/^[\x20-\x7e]+$/.test(name) ? ' latin' : ''}`, box, name);
       cats[id] = { box, img, tag, pose: 'climb' };
       put(id, lane.x[l], y, 0);
     });

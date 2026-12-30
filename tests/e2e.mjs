@@ -19,8 +19,8 @@ const TABLET = { width: 768, height: 1024 };
 const DESK = { width: 1440, height: 900 };
 const SIZES = [PHONE, DESK, TABLET];
 
-async function device(ctxs, { viewport = PHONE, url = site.url } = {}) {
-  const ctx = await browser.newContext({ viewport, locale: 'zh-TW' });
+async function device(ctxs, { viewport = PHONE, url = site.url, reducedMotion = 'no-preference' } = {}) {
+  const ctx = await browser.newContext({ viewport, locale: 'zh-TW', reducedMotion });
   ctxs.push(ctx);
   const link = await fake?.attach(ctx);
   const page = await ctx.newPage();
@@ -83,8 +83,7 @@ async function layout(p, name) {
     const stage = box(document.querySelector('.stage'));
     const world = document.querySelector('.world');
     const s = box(world).width / 2048;
-    const [, right, , left] = world.style.clipPath.match(/inset\((\S+) (\S+) (\S+) (\S+)/).map(parseFloat);
-    const edge = [box(world).left + left * s, box(world).right - right * s];
+    const edge = world.dataset.edges.split(' ').map((x) => box(world).left + x * s);
     const inside = (r, l, t, rr, b) => r.left >= l - 1 && r.top >= t - 1 && r.right <= rr + 1 && r.bottom <= b + 1;
     const mine = document.querySelector('.cat.me .tag');
     if (mine && !inside(box(mine), stage.left, stage.top, stage.right, stage.bottom)) out.push('自己的名牌超出畫面');
@@ -248,14 +247,21 @@ const cases = {
     await d.waitForTimeout(3000);
     await d.net(true);
     await d.locator('#banner').waitFor({ state: 'hidden', timeout: 25000 });
-    await playFloors([host, b, d], 2);
+    await Promise.all([host, b, d].map((p) => atFloor(p, 2)));
+    for (const [i, p] of [host, b, d].entries()) await act(p, i);
+    // 亮招演到一半重新整理，要接回同一段
+    await inPhase(b, 'show');
+    await b.waitForTimeout(700);
+    await b.reload();
+    await b.waitForFunction(() => document.querySelectorAll('.cat').length === 3, null, { timeout: 15000 });
+    await playFloors([host, b, d], 3);
     const r = await agree([host, b, d]);
     assert.equal(r.a.length + r.b.length, 3);
   },
 
-  // 不經過任何服務：同一個瀏覽器的分頁互連
+  // 不經過任何服務：同一個瀏覽器的分頁互連，順便開「減少動態效果」
   async local(c) {
-    const p = await device(c, { url: `${site.url}?net=local` });
+    const p = await device(c, { url: `${site.url}?net=local`, reducedMotion: 'reduce' });
     await p.fill('#name', '甲');
     await p.click('[data-act=create]');
     await count(p, 1);
