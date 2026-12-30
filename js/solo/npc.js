@@ -1,6 +1,7 @@
 // 電腦貓的腦袋。只看得到一般玩家也看得到的東西：公開的局面、大家說過的話、說給自己聽的悄悄話。
 // 決定全部由 look() 挑出來的公開資訊與自己的亂數算出，不碰連線與畫面。
 import { HANDS, MOVES, WHISPERS, beats, can, fits, forecastDuel, lay, maxActs, feed, walk, FLOORS } from '../games/wits/rules.js';
+import { isConsolation, isRaffle } from '../games/mood.js';
 import { MOVES as QUICK, can as quickCan, resolve } from '../games/cats/rules.js';
 
 // lie 說謊的機率；bold 多愛動手害人；talk 開口的機率；shout 嗆聲的機率；skill 模擬幾次別人的反應，越多越準
@@ -167,6 +168,9 @@ export function wish(view, mind, rng) {
   const here = n.map((_, i) => i).filter((i) => n[i] > 0);
   // 精明的挑走得到的，膽小的偶爾隨緣，其他人照喜好
   if (mind.who.id === 'shy' && roll(rng, 0.2)) return -1;
+  // 抽獎時沒有人會想要安慰項目，而且越前面的獎越想要
+  const prizes = isRaffle(view.items) ? here.filter((i) => !isConsolation(view.items[i].name)) : [];
+  if (prizes.length) return prizes.find(() => roll(rng, 0.65)) ?? prizes[0];
   if (mind.who.skill > 15) return here.reduce((a, b) => (n[b] > n[a] ? b : a));
   return oneOf(rng, here);
 }

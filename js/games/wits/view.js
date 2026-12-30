@@ -1,6 +1,7 @@
 // 貓咪回家鬥智模式的畫面。一個畫面只問一件事；鏡頭與元件在 ../cats/scene.js。
 import { FLOORS, HANDS, LAST, MOVES, SAYS, WHISPERS, can, fits, forecast, forecastDuel, maxActs, targets } from './rules.js';
 import { catImage, preloadMoods, propImage } from '../cats/art.js';
+import { feeling, isRaffle } from '../mood.js';
 import { H, SY, createScene, el, image, pathY } from '../cats/scene.js';
 
 const LABEL = {
@@ -326,10 +327,14 @@ export function mount(root, api) {
         openDoor(b.i, board.doors);
         cropText();
         if (k) api.sound('door');
-        if (!mineIs || !(v.myWish >= 0)) return;
-        const got = board.doors[b.i] === v.myWish;
-        pose(v.me, got ? 'cheer' : 'sad');
-        if (k) { api.sound(got ? 'win' : 'lose'); if (got) confetti(); }
+        // 抽獎有沒有中，大家一看就知道，每隻貓開門當下就有反應；其他玩法要看許願，只有自己知道
+        const raffle = isRaffle(v.items);
+        const id = board.order[b.i];
+        if (raffle) pose(id, feeling(v.items, board.doors[b.i]).mood);
+        if (!mineIs || (!raffle && !(v.myWish >= 0))) return;
+        const { mood, party } = feeling(v.items, board.doors[b.i], v.myWish ?? -1);
+        pose(v.me, mood);
+        if (k) { api.sound(mood === 'cheer' ? 'win' : 'lose'); if (party) confetti(); }
       }, mine);
     } else if (b.kind === 'end') finalWords(b.order);
     cropText();
@@ -453,9 +458,9 @@ export function mount(root, api) {
     else say('所有貓都到家了', forfeits.includes(v.me) ? '你鎖定後沒有公開，這局視同棄權。' : '');
     followMe(order, H);
   }
-  // 願望公開後，如願的得意、落空的難過
   function moods() {
-    Object.entries(v.wishes).forEach(([id, { w }]) => { if (w >= 0 && S.cats[id]) pose(id, v.outcome.prizes[id] === w ? 'cheer' : 'sad'); });
+    const { prizes, forfeits } = v.outcome;
+    Object.keys(S.cats).forEach((id) => pose(id, feeling(v.items, prizes[id], v.wishes[id]?.w ?? -1, { forfeit: forfeits.includes(id) }).mood));
   }
 
   // ---- 面板 ----

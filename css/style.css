@@ -213,6 +213,7 @@ dialog form button { width: 100%; }
 .mine.item3 { background: #9cc9ff; } .mine.item4 { background: #d3b5ff; } .mine.item5 { background: #d4e46a; }
 .mine img { height: 7.3rem; max-width: 40%; object-fit: contain; filter: drop-shadow(3px 5px 2px #0005); }
 .mine span { display: block; font-weight: 700; }
+.mine .aside { margin-top: .2rem; font-size: .95rem; line-height: 1.35; overflow-wrap: anywhere; }
 .mine strong { display: block; font-size: 2.1rem; line-height: 1.15; font-weight: 900; overflow-wrap: anywhere; }
 .lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.6rem, 1fr)); gap: .5rem; align-items: start; }
 .wishes summary { cursor: pointer; min-height: 2.75rem; display: flex; align-items: center; gap: .6rem; font-weight: 700; }
