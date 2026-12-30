@@ -84,3 +84,18 @@ export function world({ code = 'AB2C', turns = 2, rules = null } = {}) {
   w.done = () => w.until(() => w.nodes.filter((n) => n.link).every((n) => n.room.s?.phase === 'done'), 400000);
   return w;
 }
+
+// 房間程式用的瀏覽器亂數也換成種子，跑完還原
+export function seeded(seed, run) {
+  const real = [crypto.getRandomValues, Math.random];
+  let x = seed >>> 0;
+  const next = () => {
+    x = (x + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(x ^ (x >>> 15), x | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return (t ^ (t >>> 14)) >>> 0;
+  };
+  crypto.getRandomValues = (a) => { for (let i = 0; i < a.length; i += 1) a[i] = next(); return a; };
+  Math.random = () => next() / 2 ** 32;
+  try { return run(); } finally { [crypto.getRandomValues, Math.random] = real; }
+}

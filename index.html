@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-VJewBy2oyblHSfBP7f7Msa2Cok8G/DwKkVTWFQ9pDgg='; style-src 'self'; img-src 'self' data:; connect-src https://fcuejsphwvqpdmhtchio.supabase.co wss://fcuejsphwvqpdmhtchio.supabase.co; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/qeKaaVlLcUVso4Igojzf4jzikHPA2C9drvqWVJflHc='; style-src 'self'; img-src 'self' data:; connect-src https://fcuejsphwvqpdmhtchio.supabase.co wss://fcuejsphwvqpdmhtchio.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#14213f">
@@ -12,25 +12,31 @@
 <meta property="og:title" content="貓咪回家">
 <meta property="og:description" content="2 到 12 人連線抽籤，要抽什麼由房主決定。">
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="css/style.css?v=e4b190c7ee">
+<link rel="stylesheet" href="css/style.css?v=6e7bf8b062">
 <link rel="stylesheet" href="css/cats.css?v=9899836575">
 <link rel="stylesheet" href="css/wits.css?v=d35495bf35">
-<script type="importmap">{"imports":{"./js/check.js":"./js/check.js?v=6f50b82521","./js/config.js":"./js/config.js?v=93317d2816","./js/fair.js":"./js/fair.js?v=3bd7161996","./js/games/cats/art.js":"./js/games/cats/art.js?v=a0468ef587","./js/games/cats/rules.js":"./js/games/cats/rules.js?v=f5b403dc08","./js/games/cats/scene.js":"./js/games/cats/scene.js?v=120e669ee5","./js/games/cats/view.js":"./js/games/cats/view.js?v=8862feb910","./js/games/index.js":"./js/games/index.js?v=166f5dad25","./js/games/wits/rules.js":"./js/games/wits/rules.js?v=d50df17789","./js/games/wits/view.js":"./js/games/wits/view.js?v=e86c1727a0","./js/hash.js":"./js/hash.js?v=f825534fca","./js/items.js":"./js/items.js?v=25f80ef892","./js/names.js":"./js/names.js?v=d2dccb805d","./js/net.js":"./js/net.js?v=fab40112be","./js/room.js":"./js/room.js?v=34ae07eef8","./js/sound.js":"./js/sound.js?v=c853ef3833","./js/vendor/qrcode-2.0.4.mjs":"./js/vendor/qrcode-2.0.4.mjs?v=ea91d7118a","./js/whisper.js":"./js/whisper.js?v=14de5b2e41"}}</script>
+<script type="importmap">{"imports":{"./js/check.js":"./js/check.js?v=6f50b82521","./js/config.js":"./js/config.js?v=93317d2816","./js/fair.js":"./js/fair.js?v=3bd7161996","./js/games/cats/art.js":"./js/games/cats/art.js?v=a0468ef587","./js/games/cats/rules.js":"./js/games/cats/rules.js?v=f5b403dc08","./js/games/cats/scene.js":"./js/games/cats/scene.js?v=120e669ee5","./js/games/cats/view.js":"./js/games/cats/view.js?v=8862feb910","./js/games/index.js":"./js/games/index.js?v=166f5dad25","./js/games/wits/rules.js":"./js/games/wits/rules.js?v=d50df17789","./js/games/wits/view.js":"./js/games/wits/view.js?v=e86c1727a0","./js/hash.js":"./js/hash.js?v=f825534fca","./js/items.js":"./js/items.js?v=25f80ef892","./js/music.js":"./js/music.js?v=c14d1f83df","./js/names.js":"./js/names.js?v=d2dccb805d","./js/net.js":"./js/net.js?v=b90f9b6927","./js/room.js":"./js/room.js?v=34ae07eef8","./js/solo/npc.js":"./js/solo/npc.js?v=038cac4af6","./js/solo/table.js":"./js/solo/table.js?v=07495eb76f","./js/sound.js":"./js/sound.js?v=85438ec079","./js/vendor/qrcode-2.0.4.mjs":"./js/vendor/qrcode-2.0.4.mjs?v=ea91d7118a","./js/whisper.js":"./js/whisper.js?v=14de5b2e41"}}</script>
 <script defer src="js/vendor/supabase-2.121.0.js?v=4ec3b7e87b"></script>
-<script type="module" src="js/main.js?v=9d3f8fcecc"></script>
+<script type="module" src="js/main.js?v=e5f8379139"></script>
 </head>
 <body>
 <header class="top">
   <h1>貓咪回家</h1>
   <p id="top-code" class="top-code" hidden>房號 <strong></strong></p>
-  <button id="sound" class="sound" type="button" aria-label="音效"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="mute" d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg></button>
+  <p id="sound-hint" class="sound-hint" role="status" hidden>點一下畫面開聲音</p>
+  <button id="sound" class="sound" type="button" popovertarget="sound-menu" aria-label="聲音設定"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="mute" d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg></button>
   <button id="leave" class="plain" type="button" hidden>離開</button>
 </header>
+<div id="sound-menu" class="sound-menu" popover aria-label="聲音設定">
+  <button type="button" role="switch" data-sound="music" aria-checked="false"><span>音樂</span><i></i></button>
+  <button type="button" role="switch" data-sound="sfx" aria-checked="false"><span>音效</span><i></i></button>
+</div>
 <p id="banner" class="banner" role="status" hidden></p>
 <main>
   <section id="home" hidden>
     <div class="roof" aria-hidden="true"><img src="assets/cats/tuxedo-climb.webp" alt=""><img src="assets/cats/orange-climb.webp" alt=""><img src="assets/cats/stripe-climb.webp" alt=""></div>
     <p class="intro">每人一隻貓，走 5 層樓回家。偷偷搭橋、拆橋、丟魚乾，開獎後還能放話騙人，走到哪扇門就抽到哪一項。</p>
+    <button id="music-cue" class="music-cue" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg><span></span></button>
     <form id="form" novalidate>
       <label for="name">你的暱稱</label>
       <input id="name" name="name" autocomplete="nickname" maxlength="32" placeholder="最多 8 個字" aria-describedby="error">
@@ -49,6 +55,10 @@
             <button type="submit" data-act="join">加入</button>
           </div>
         </div>
+        <div class="alone">
+          <p>身邊沒人也能玩</p>
+          <button id="solo" type="button">自己玩，跟電腦對戰</button>
+        </div>
       </div>
     </form>
   </section>
@@ -62,7 +72,7 @@
   <section id="lobby" hidden>
     <div class="hall" id="hall">
       <section class="roost" aria-labelledby="crowd-title">
-        <h2 id="crowd-title">已經到的貓 <span id="count" class="count"></span></h2>
+        <h2 id="crowd-title"><span id="crowd-word">已經到的貓</span> <span id="count" class="count"></span></h2>
         <ul id="people" class="people"></ul>
       </section>
       <section class="card invite" id="invite" aria-label="邀請朋友">
@@ -77,6 +87,7 @@
             <li><button type="button" data-step="2">名額</button></li>
             <li><button type="button" data-step="3">玩法</button></li>
           </ol>
+          <fieldset id="rivals" class="rivals" hidden><legend>對手要幾隻？</legend></fieldset>
           <div data-panel="1">
             <h2>這次要抽什麼？</h2>
             <div class="chips" id="templates" role="group" aria-label="帶入範本"></div>

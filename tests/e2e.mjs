@@ -391,8 +391,10 @@ const witsCases = {
     assert.equal(await host.locator('.emotes button:enabled').count(), 0);
     await b.waitForFunction(() => document.querySelector('.emo')?.textContent === '來啊', null, { timeout: 4000, polling: 50 });
     assert.equal(await watcher.locator('.emotes').isVisible(), false);
-    assert.equal(await host.getAttribute('#sound', 'aria-pressed'), 'false');
     await host.click('#sound');
+    assert.equal(await host.getAttribute('[data-sound=sfx]', 'aria-checked'), 'false');
+    await host.click('[data-sound=sfx]');
+    await host.keyboard.press('Escape');
     assert.equal(await host.evaluate(() => localStorage.getItem('ladderdraw:sound')), 'on');
     await Promise.all([...pages, watcher].map(doneCode));
     await flaws([...pages, watcher]);
@@ -612,6 +614,212 @@ const cases = {
     await p.waitForFunction(() => document.getElementById('wait-text').textContent.includes('請大家都重新整理'), null, { timeout: 8000 });
     assert.equal(await p.textContent('#wait-retry'), '重新整理');
     await shot(p, '版本提示-360');
+    assert.deepEqual(p.errors, []);
+  },
+
+  // 單機版：斷網、3 次點擊開始、重新整理回到原局、玩完、離開後不留計時器
+  async solo(c) {
+    await Promise.all([['wits', 5, PHONE], ['cats', 2, { width: 1920, height: 1080 }]].map(async ([mode, rivals, viewport]) => {
+      const ctx = await browser.newContext({ viewport, locale: 'zh-TW' });
+      c.push(ctx);
+      await ctx.addInitScript(() => {
+        window.timers = new Set();
+        const [set, clear] = [setInterval, clearInterval];
+        window.setInterval = (...x) => { const id = set(...x); window.timers.add(id); return id; };
+        window.clearInterval = (id) => { window.timers.delete(id); clear(id); };
+      });
+      const p = await ctx.newPage();
+      p.errors = [];
+      p.asked = [];
+      p.on('pageerror', (e) => p.errors.push(String(e)));
+      p.on('websocket', (ws) => p.asked.push(ws.url()));
+      await p.goto(site.url);
+      const timers = await p.evaluate(() => window.timers.size);
+      await shot(p, `單機-首頁-${viewport.width}`);
+      let clicks = 0;
+      const click = async (what) => { clicks += 1; await what.click(); };
+      await click(p.locator('#solo'));
+      await visible(p.locator('#lobby'));
+      await p.waitForFunction(() => document.getElementById('count').textContent === '4 人' && !document.getElementById('begin').disabled, null, { timeout: 8000 });
+      // 沒填就開始會指出缺哪裡，不會偷偷幫忙填
+      assert.deepEqual(await p.locator('#item-names input').evaluateAll((x) => x.map((i) => i.value)), ['', '']);
+      await p.waitForLoadState('networkidle');
+      await ctx.setOffline(true);
+      await p.click('#begin');
+      assert.deepEqual(await p.locator('.wrong').allTextContents(), ['還沒填名稱', '還沒填名稱']);
+      await click(p.getByRole('button', { name: '抽獎' }));
+      assert.ok(await p.locator('#invite').isHidden() && await p.locator('#top-code').isHidden());
+      await p.check(`#rivals input[value="${rivals}"]`);
+      await p.check(`#modes input[value=${mode}]`);
+      await count(p, rivals + 1);
+      const broken = () => p.locator('img').evaluateAll((x) => x.filter((i) => i.complete && !i.naturalWidth && i.src).map((i) => i.src));
+      await p.waitForTimeout(2500);
+      assert.deepEqual(await broken(), []);
+      // 每隻都換上自己的造型；和真人撞到的那隻除外
+      assert.ok((await p.locator('#people li:not(.me) img').evaluateAll((x) => x.map((i) => i.alt))).filter((x) => ['三花貓', '黑貓', '橘貓', '眼鏡摺耳貓', '暹羅貓'].includes(x)).length >= rivals - 1);
+      p.full = true;
+      await shot(p, `單機-選對手-${viewport.width}`);
+      p.full = false;
+      assert.equal((await p.locator('#people .who').allTextContents()).filter((x) => x.startsWith('電腦')).length, rivals);
+      await click(p.locator('#begin'));
+      assert.equal(clicks, 3);
+      const run = () => (mode === 'wits' ? auto(p, 3) : p.evaluate(() => setInterval(() => { const on = [...document.querySelectorAll('.acts:not([hidden]) button:enabled')]; if (on.length) on[Math.floor(Math.random() * on.length)].click(); document.querySelector('.big:enabled')?.click(); }, 900)));
+      if (mode === 'wits') { await inspect(p); await run(); await inStage(p, 'talk', 'talk'); await shot(p, '單機-放話-360'); } else { await atFloor(p, 2); }
+      // 頁面本身要連得到網站才能重新整理，回來後再斷網
+      await ctx.setOffline(false);
+      await p.reload();
+      await p.waitForFunction(() => document.getElementById('stage').dataset.phase, null, { timeout: 15000 });
+      await p.waitForLoadState('networkidle');
+      await ctx.setOffline(true);
+      assert.match(p.url(), /solo=1/);
+      if (mode === 'wits') await inspect(p);
+      await run();
+      await doneCode(p);
+      if (mode === 'wits') await flaws([p]);
+      // 重新整理之後，電腦貓還是每一層都有出手，不是只剩真人自己走完
+      const turns = await p.evaluate(() => {
+        const { data } = JSON.parse(localStorage.getItem('ladderdraw:room:SOLO'));
+        const ids = data.npcs.map((n) => n.id);
+        return data.human.s.log.map((e) => (e.talk ? null : ids.filter((id) => e.reveals[id]).length));
+      });
+      const layers = turns.filter((x, i) => x !== null && i > (mode === 'wits' ? 4 : 2));
+      console.log(`  ${mode} 每回合出手的電腦貓：${turns.map((x) => x ?? '話').join(' ')}`);
+      assert.ok(layers.length >= 3 && turns.at(mode === 'wits' ? 5 : -1) >= 1 && layers.filter((x) => x === 0).length <= (mode === 'wits' ? 3 : 0), `${turns}`);
+      const r = await outcome(p);
+      assert.equal(r.forfeit, false);
+      assert.equal(r.lists.reduce((n, [, x]) => n + x.length, 0), rivals + 1);
+      assert.equal(await p.locator('#banner').isVisible(), false);
+      assert.deepEqual(await broken(), []);
+      await p.waitForTimeout(1500);
+      await shot(p, `單機-結果-${viewport.width}`);
+      await p.evaluate(() => { clearInterval(window.autoplay); clearInterval(window.inspector); });
+      await p.click('#leave');
+      await visible(p.locator('#home'));
+      const left = await p.evaluate(() => window.timers.size);
+      assert.ok(left <= timers + (mode === 'cats' ? 1 : 0), `離開後計時器 ${left}，原本 ${timers}`); // 快速模式多的 1 個是測試自己的
+      assert.deepEqual([p.asked, p.errors], [[], []]);
+      // 桌子收掉了，舊網址要說清楚
+      await ctx.setOffline(false);
+      await p.goto(`${site.url}?solo=1`);
+      assert.match(await p.textContent('#error'), /已經結束/);
+    }));
+  },
+
+  // 聲音：第一次來兩個都關；以前開著音效的人音樂也開，碰一下 1 秒內出聲；關閉、切分頁、情境切換；整場後節點不累積
+  async sound(c) {
+    const ctx = await browser.newContext({ viewport: PHONE, locale: 'zh-TW' });
+    c.push(ctx);
+    // 數每一個開始發聲又結束的聲音節點
+    await ctx.addInitScript(() => {
+      window.nodes = { started: 0, ended: 0 };
+      const { start } = AudioScheduledSourceNode.prototype;
+      for (const P of [AudioBufferSourceNode.prototype, OscillatorNode.prototype]) {
+        const real = P.start ?? start;
+        P.start = function go(...x) { window.nodes.started += 1; this.addEventListener('ended', () => { window.nodes.ended += 1; }); return real.apply(this, x); };
+      }
+    });
+    const first = await ctx.newPage();
+    await first.goto(`${site.url}?net=local`);
+    assert.equal(await first.textContent('#music-cue'), '開音樂');
+    assert.equal(await first.evaluate(() => document.body.dataset.sound), 'off');
+    await first.evaluate(() => localStorage.setItem('ladderdraw:sound', 'on'));
+    await first.close();
+
+    const p = await ctx.newPage();
+    p.errors = [];
+    p.on('pageerror', (e) => p.errors.push(String(e)));
+    await p.goto(`${site.url}?net=local`);
+    assert.equal(await p.evaluate(() => document.body.dataset.sound), 'locked');
+    assert.equal(await p.textContent('#music-cue'), '點一下畫面，音樂就開始');
+    await shot(p, '聲音-360-等點一下');
+    // 每 20 毫秒量一次總輸出的音量，留下時間序列
+    const meter = () => p.evaluate(async () => {
+      const { probe } = await import('./js/sound.js');
+      window.look = () => probe();
+      const hook = setInterval(() => {
+        const { ctx: a, mix } = probe();
+        if (!a) return;
+        clearInterval(hook);
+        const an = a.createAnalyser();
+        an.fftSize = 2048;
+        mix.connect(an);
+        const d = new Float32Array(2048);
+        window.levels = [];
+        setInterval(() => { an.getFloatTimeDomainData(d); window.levels.push([performance.now(), Math.max(...d.map(Math.abs))]); }, 20);
+      }, 5);
+    });
+    const loud = (from, to) => p.evaluate(([a, b]) => Math.max(0, ...window.levels.filter(([t]) => t >= a && t < b).map(([, x]) => x)), [from, to]);
+    const now = () => p.evaluate(() => performance.now());
+    await meter();
+    let t = await now();
+    await p.mouse.click(180, 5);
+    await p.waitForTimeout(1300);
+    const began = await p.evaluate((a) => window.levels.find(([x, v]) => x >= a && v > 0.01)?.[0] - a, t);
+    assert.ok(began < 1000, `${began}`);
+    assert.equal(await p.textContent('#music-cue'), '音樂播放中，點這裡關掉');
+    await p.waitForTimeout(3000);
+    const musicPeak = await loud(t, t + 4300);
+    // 關掉音樂
+    await p.click('#sound');
+    await shot(p, '聲音-360-選單');
+    t = await now();
+    await p.click('[data-sound=music]');
+    await p.waitForTimeout(1600);
+    const left = await loud(t + 1000, t + 1600);
+    assert.ok(left < 0.001, `關閉 1 秒後還有 ${left}`);
+    assert.equal((await p.evaluate(() => window.look().stats)).live, 0);
+    // 音樂關著時量每個音效
+    const sfx = {};
+    for (const name of ['meow', 'taunt', 'plank', 'crack', 'punch', 'door', 'tick', 'win']) {
+      t = await now();
+      await p.evaluate(async (x) => (await import('./js/sound.js')).play(x), name);
+      await p.waitForTimeout(700);
+      sfx[name] = +(await loud(t, t + 700)).toFixed(3);
+    }
+    await p.click('[data-sound=music]');
+    await p.keyboard.press('Escape');
+    // 切到別的分頁：時鐘停住，回來從同一個地方接著放
+    const hide = (on) => p.evaluate((x) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => x }); document.dispatchEvent(new Event('visibilitychange')); }, on);
+    await p.waitForTimeout(800);
+    await hide(true);
+    await p.waitForTimeout(300);
+    const [stop, at] = await p.evaluate(() => [window.look().ctx.state, window.look().ctx.currentTime]);
+    await p.waitForTimeout(700);
+    assert.deepEqual([stop, await p.evaluate(() => window.look().ctx.currentTime)], ['suspended', at]);
+    await hide(false);
+    t = await now();
+    await p.waitForTimeout(1000);
+    assert.ok(await loud(t, t + 1000) > 0.01);
+    const early = await p.evaluate(() => ({ ...window.nodes, ...window.look().stats }));
+
+    // 玩完一場鬥智，沿路看情境
+    await p.fill('#name', '甲');
+    await p.click('[data-act=create]');
+    await count(p, 1);
+    await fillItems(p, ['甲', '乙'], 'wits');
+    const q = await ctx.newPage();
+    await q.goto(`${site.url}?net=local&room=${await p.textContent('#big-code')}`);
+    await q.fill('#name', '乙');
+    await q.click('[data-act=invited]');
+    await Promise.all([count(p, 2), count(q, 2)]);
+    await p.click('#begin');
+    await Promise.all([auto(p, 1), auto(q, 2)]);
+    await p.evaluate(() => { window.heard = {}; window.most = 0; setInterval(() => { const { stats } = window.look(); const d = document.getElementById('stage').dataset; window.heard[`${d.stage}/${d.phase}`] = stats.scene; window.most = Math.max(window.most, stats.live); }, 100); });
+    await doneCode(p);
+    await p.waitForTimeout(4000);
+    const late = await p.evaluate(() => ({ ...window.nodes, ...window.look().stats, heard: window.heard, most: window.most }));
+    assert.equal(late.heard['talk/talk'], 'tense');
+    assert.equal(late.heard['act/pick'], 'play');
+    assert.equal(late.scene, 'calm');
+    const open = (x) => x.started - x.ended;
+    console.log(`  點一下後 ${Math.round(began)} 毫秒出聲；音樂峰值 ${musicPeak.toFixed(3)}，音效峰值 ${JSON.stringify(sfx)}；發聲中的節點：開局前 ${open(early)}、整場最多 ${late.most}、結束後 ${open(late)}（整場共 ${late.started} 個）`);
+    // 音樂在音效響起時會讓到四成，所以每個音效都要明顯蓋過它
+    Object.entries(sfx).forEach(([name, x]) => assert.ok(x > musicPeak * 0.4 * 1.4, `${name} ${x} 太小聲`));
+    assert.ok(open(late) <= 40 && late.most <= 60, JSON.stringify(late));
+    await p.click('#leave');
+    await p.click('#music-cue');
+    await p.waitForTimeout(1500);
+    assert.equal(open(await p.evaluate(() => window.nodes)), 0);
     assert.deepEqual(p.errors, []);
   },
 
