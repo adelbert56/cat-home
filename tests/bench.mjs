@@ -23,8 +23,7 @@ for (let i = 0; i < 6; i += 1) {
     pages.code = await p.textContent('#big-code');
     await p.locator('#item-names input').nth(0).fill('洗碗');
     await p.locator('#item-names input').nth(1).fill('休息');
-    await p.click('[data-go="2"]');
-    await p.click('[data-go="3"]');
+    for (let k = 0; k < 2; k += 1) await p.locator('#next:visible, [data-panel]:not([hidden]) [data-go]').first().click();
   }
   pages.push(p);
 }

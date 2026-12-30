@@ -1,5 +1,5 @@
 // 貓咪回家鬥智模式的畫面。一個畫面只問一件事；鏡頭與元件在 ../cats/scene.js。
-import { FLOORS, HANDS, LAST, MOVES, SAYS, WHISPERS, can, fits, forecast, forecastDuel, maxActs } from './rules.js';
+import { FLOORS, HANDS, LAST, MOVES, SAYS, WHISPERS, can, fits, forecast, forecastDuel, maxActs, targets } from './rules.js';
 import { catImage, preloadMoods, propImage } from '../cats/art.js';
 import { H, SY, createScene, el, image, pathY } from '../cats/scene.js';
 
@@ -470,7 +470,7 @@ export function mount(root, api) {
     if (rows) {
       const ul = el('ul', `moves ${cls}`, panel);
       rows.forEach((r) => {
-        const li = el('li', r.me ? 'me' : '', ul);
+        const li = el('li', r.me ? 'me' : r.near ? 'near' : '', ul);
         el('span', '', li, r.name);
         el('b', '', li, r.text);
         r.img?.forEach((src) => image(propImage(src), li));
@@ -495,11 +495,20 @@ export function mount(root, api) {
   }
 
   function showMoves(last) {
+    // 自己排最前面，再來是衝著自己來、或拆到自己身邊的，其他人照位置排
+    const { order } = last.start;
+    const at = order.indexOf(v.me);
+    const rank = (id) => {
+      if (id === v.me) return 0;
+      const did = last.acts[id];
+      const beside = Math.abs(order.indexOf(id) - at) === 1 && did.some((a) => a.k === 'saw' || a.k === 'sleep');
+      return at > -1 && (beside || targets(id, did, order).includes(v.me)) ? 1 : 2;
+    };
     show({
-      rows: last.start.order.map((id) => {
+      rows: [...order].sort((a, b) => rank(a) - rank(b) || order.indexOf(a) - order.indexOf(b)).map((id) => {
         const did = last.acts[id];
         return {
-          name: nameOf(id), me: id === v.me, img: did.map((a) => LABEL[a.k + a.d][1]),
+          name: nameOf(id), me: id === v.me, near: rank(id) === 1, img: did.map((a) => LABEL[a.k + a.d][1]),
           text: did.length ? did.map((a) => DONE[a.k === 'fake' && !exposed.has(id) ? 'plank' : a.k] + arrow(a.d)).join('、') : '沒出招',
         };
       }),
@@ -687,6 +696,7 @@ export function mount(root, api) {
     [...dots.children].forEach((d, i) => d.classList.toggle('on', i < (ending ? Math.max(0, board.last.floor + 1) : Math.min(FLOORS, turn === 0 ? 0 : at + 1))));
     root.dataset.phase = phase;
     root.dataset.stage = board.stage;
+    root.classList.toggle('spectator', !!board.order && !board.order.includes(v.me));
     panel.hidden = phase === 'done';
     emotes.hidden = !board.order?.includes(v.me);
     world.setAttribute('aria-label', board.order ? `從左到右：${(board.mid?.now ?? board.order).map(nameOf).join('、')}` : '老公寓');
@@ -799,7 +809,7 @@ export function mount(root, api) {
       clearInterval(timer);
       S.destroy();
       api.home.append(api.result);
-      root.classList.remove('cats', 'wits', 'watching');
+      root.classList.remove('cats', 'wits', 'watching', 'spectator');
       for (const k of ['phase', 'stage', 'act']) delete root.dataset[k];
       root.replaceChildren();
     },

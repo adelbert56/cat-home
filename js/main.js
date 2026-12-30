@@ -29,6 +29,10 @@ let connectTimer = 0;
 let unlockTab = null;
 let invited = '';
 let step = 1; // 房主設定項目走到第幾步
+let fresh = true; // 這次進來後還沒以房主身分看過設定
+let nagged = false; // 按過「下一步」但還有缺，才把所有缺的標出來
+let touched = new Set(); // 離開過的名稱欄位
+let greeted = new Set(); // 已經跳出來過的貓
 let reached = 1; // 走過最遠的一步，走過且沒問題才打勾
 
 // ---- 存檔 ----
@@ -79,6 +83,10 @@ async function enter(code, name, mode, note) {
   });
   step = 1;
   reached = 1;
+  fresh = true;
+  nagged = false;
+  touched = new Set();
+  greeted = new Set();
   room.start();
   connectTimer = setTimeout(() => {
     if (room && !room.everUp) showWait('連不上連線服務。請檢查網路後再試一次。', true);
@@ -133,6 +141,7 @@ function notice(what, newer) {
 
 function show(id) {
   for (const s of ['home', 'wait', 'lobby', 'game']) $(s).hidden = s !== id;
+  if (id !== 'lobby') for (const box of document.querySelectorAll('dialog[open]')) box.close();
   document.body.classList.toggle('playing', id === 'game');
 }
 
@@ -192,7 +201,7 @@ function render() {
   // 有舊存檔時要先連上，才知道房間還在不在。
   if (!room.everUp) return;
   setUrl(room.code);
-  $('top-code').hidden = false;
+  $('top-code').hidden = s.phase === 'lobby'; // 等候室自己有大大的房號
   $('top-code').querySelector('strong').textContent = room.code;
   $('leave').hidden = false;
   const bad = room.fault !== null;
@@ -214,27 +223,47 @@ function renderLobby(s) {
   $('big-code').textContent = room.code;
   $('count').textContent = `${n} 人`;
   preload(s.players.map((p) => p.cat));
-  $('people').replaceChildren(...s.players.map((p) => {
-    const li = document.createElement('li');
-    const away = p.id !== room.me.id && !room.online.has(p.id);
-    li.className = `${away ? 'away' : ''} ${p.id === room.me.id ? 'me' : ''}`;
-    const img = document.createElement('img');
-    img.src = catImage(p.cat, 'cheer');
-    img.alt = CATS[p.cat][1];
-    const who = document.createElement('span');
-    who.className = 'who';
-    who.textContent = p.name;
-    const small = document.createElement('small');
-    small.textContent = [p.id === room.me.id && '你', p.id === s.host && '房主', away && '斷線中'].filter(Boolean).join('、');
-    li.append(img, who, small);
-    return li;
-  }));
+  renderPeople(s);
   renderWardrobe(s);
   renderSetup(s, host, n);
   $('sit').hidden = room.isPlayer() || room.mode === 'join';
   $('sit').disabled = n >= MAX_PLAYERS;
   const hostName = s.players.find((p) => p.id === s.host)?.name ?? '';
-  $('lobby-note').textContent = host ? (n < MIN_PLAYERS ? `至少要 ${MIN_PLAYERS} 個人才能開始。` : '') : `等房主「${hostName}」按開始。`;
+  $('lobby-note').textContent = host ? '' : `等房主「${hostName}」按開始`;
+  // 房主先邀請再設定；來賓已經在房間裡，邀請放最後
+  const place = host ? $('setup') : $('lobby-actions');
+  if ($('invite').nextElementSibling !== place) $('hall').insertBefore($('invite'), place);
+}
+
+// 屋簷上的貓：每排 4 隻，沒到的位置留空。手機只多留到排滿，寬螢幕一次看到 12 個位置。
+function renderPeople(s) {
+  const n = s.players.length;
+  const list = s.players.map((p) => ({ id: p.id, name: p.name, cat: p.cat, me: p.id === room.me.id, host: p.id === s.host, away: p.id !== room.me.id && !room.online.has(p.id) }));
+  const box = $('people');
+  const key = JSON.stringify([room.code, list]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const focused = document.activeElement?.id === 'my-cat';
+  const seats = Math.min(MAX_PLAYERS, Math.max(4, Math.ceil(n / 4) * 4));
+  box.replaceChildren(...list.map((p) => {
+    const tags = [p.me && '你', p.host && '房主', p.away && '斷線中'].filter(Boolean).join('、');
+    const kids = [node('img', { src: catImage(p.cat, 'cheer'), alt: CATS[p.cat][1] }), node('span', { className: 'who', textContent: p.name }),
+      node('small', { textContent: p.me ? `${p.host ? '房主，' : ''}換貓` : tags })];
+    const li = node('li', { className: `${p.away ? 'away' : ''} ${p.me ? 'me' : ''} ${greeted.has(p.id) ? '' : 'new'}` });
+    if (p.me) {
+      const b = node('button', { type: 'button', id: 'my-cat' }, ...kids);
+      b.setAttribute('aria-label', `${p.name}（${tags}），換一隻貓`);
+      b.addEventListener('click', () => $('wardrobe').showModal());
+      li.append(b);
+    } else li.append(...kids);
+    greeted.add(p.id);
+    return li;
+  }), ...Array.from({ length: MAX_PLAYERS - n }, (_, i) => {
+    const li = node('li', { className: `empty${n + i >= seats ? ' extra' : ''}` });
+    li.setAttribute('aria-hidden', 'true');
+    return li;
+  }));
+  if (focused) $('my-cat')?.focus();
 }
 
 // ---- 開獎項目 ----
@@ -247,10 +276,12 @@ const node = (tag, props = {}, ...kids) => {
 
 function renderSetup(s, host, n) {
   const problems = room.problems();
-  // 再來一局或接手房主時項目已經填好，直接到最後一步
-  if (host && step === 1 && reached === 1 && !problems.length && (s.round > 1 || s.epoch > 1)) { step = 3; reached = 3; }
+  // 重新整理、再來一局或接手房主時項目已經填好，直接到最後一步
+  if (host && step === 1 && reached === 1 && !problems.length && (fresh || s.round > 1 || s.epoch > 1)) { step = 3; reached = 3; }
+  if (host) fresh = false;
   $('host-setup').hidden = !host;
-  $('host-begin').hidden = !host;
+  $('next').hidden = !host || (step === 3 && !problems.length);
+  $('begin').hidden = !host || step !== 3 || problems.length > 0;
   $('guest-setup').hidden = host;
   const filled = s.items.filter((x) => x.name);
   $('guest-title').textContent = problems.length ? '房主正在設定這次要抽什麼' : '這次要抽的項目';
@@ -276,7 +307,6 @@ function renderSetup(s, host, n) {
     b.classList.toggle('done', k < 3 && reached > k && !problems.some((p) => p.step === k));
   }
   for (const p of $('host-setup').querySelectorAll('[data-panel]')) p.hidden = Number(p.dataset.panel) !== step;
-  for (const b of $('host-setup').querySelectorAll('.next')) b.disabled = problems.some((p) => p.step < Number(b.dataset.go));
 
   // 名稱欄位：只有項數改變才重建，免得打字打到一半失去焦點
   const names = $('item-names');
@@ -286,22 +316,33 @@ function renderSetup(s, host, n) {
     const input = node('input', { placeholder: `例如：${EXAMPLES[i]}`, autocomplete: 'off', enterKeyHint: 'next' });
     input.setAttribute('aria-label', `第 ${i + 1} 項的名稱`);
     input.addEventListener('input', () => room.renameItem(i, input.value));
-    input.addEventListener('blur', () => { input.value = room?.s?.items[i]?.name ?? ''; });
+    input.addEventListener('blur', () => {
+      input.value = room?.s?.items[i]?.name ?? '';
+      if (input.value) touched.add(i);
+      if (room?.s?.phase === 'lobby') render();
+    });
     input.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.isComposing) return;
       const next = names.children[i + 1]?.querySelector('input');
-      (next ?? $('host-setup').querySelector('[data-go="2"]')).focus();
+      (next ?? $('next')).focus();
     });
     const del = node('button', { type: 'button', textContent: '刪除' });
     del.setAttribute('aria-label', `刪除第 ${i + 1} 項`);
-    del.addEventListener('click', () => room.removeItem(i));
-    names.append(node('div', {}, node('i', { className: `item${i}` }), input, del));
+    del.addEventListener('click', () => { touched = new Set(); room.removeItem(i); });
+    const wrong = node('p', { className: 'wrong', id: `wrong${i}` });
+    input.setAttribute('aria-describedby', wrong.id);
+    names.append(node('div', {}, node('i', { className: `item${i}` }), input, del, wrong));
   }
   s.items.forEach((x, i) => {
     const input = names.children[i].querySelector('input');
     if (document.activeElement !== input && input.value !== x.name) input.value = x.name;
     input.toggleAttribute('aria-invalid', false);
-    if (x.name && problems.some((p) => p.step === 1 && p.index === i)) input.setAttribute('aria-invalid', 'true');
+    // 還沒填過就不急著罵人：填錯、清空、或按過下一步才標
+    const bad = problems.find((p) => p.step === 1 && p.index === i);
+    const tell = bad && (x.name || nagged || touched.has(i)) ? (x.name ? '和上面的項目同名，換一個' : '還沒填名稱') : '';
+    if (tell) input.setAttribute('aria-invalid', 'true');
+    const wrong = names.children[i].querySelector('.wrong');
+    if (wrong.textContent !== tell) wrong.textContent = tell;
     names.children[i].querySelector('button').disabled = s.items.length <= MIN_ITEMS;
   });
   $('add-item').disabled = s.items.length >= MAX_ITEMS;
@@ -332,18 +373,27 @@ function renderSetup(s, host, n) {
     : `現在有 ${n} 人，名額會跟著人數平均分。`;
   $('even').disabled = !s.custom;
 
-  const texts = problems.map((p) => p.text).join('|');
-  if ($('missing').dataset.texts !== texts) {
-    $('missing').dataset.texts = texts;
-    $('missing').replaceChildren(...problems.map((p) => {
-      const b = node('button', { type: 'button', textContent: p.text });
-      b.addEventListener('click', () => { goStep(p.step); jumpTo(p); });
-      return b;
-    }));
-  }
-  $('begin').disabled = n < MIN_PLAYERS || !room.up || problems.length > 0;
+  const given = s.items.reduce((a, x) => a + x.count, 0);
+  const short = problems.find((p) => p.step === 2);
+  const sum = `已分配 ${given} 人，共 ${n} 人${short ? `，${short.text}` : ''}`;
+  if ($('count-sum').textContent !== sum) $('count-sum').textContent = sum;
+  $('count-sum').classList.toggle('bad', !!short);
+
+  const wait = n < MIN_PLAYERS;
+  $('next').textContent = step === 1 ? '下一步，分配名額' : step === 2 ? '下一步，選玩法' : problems.length ? `${problems[0].text}，去修改` : '';
+  $('begin').textContent = wait ? `等朋友加入，至少 ${MIN_PLAYERS} 人` : `${n} 人到齊，開始`;
+  $('begin').disabled = wait || !room.up;
 }
 
+// 這一步還有缺就留在原地，跳到缺的那一格；最後一步發現有缺，就回到那一步
+function goNext() {
+  const all = room.problems();
+  const bad = all.find((p) => step === 3 || p.step === step);
+  if (!bad) { goStep(step + 1); return; }
+  nagged = true;
+  goStep(bad.step);
+  jumpTo(bad);
+}
 function goStep(k) {
   step = k;
   reached = Math.max(reached, k);
@@ -365,14 +415,14 @@ function drawTemplates() {
   const list = [...(last ? [['用上次的項目', last]] : []), ...TEMPLATES];
   $('templates').replaceChildren(...list.map(([label, names]) => {
     const b = node('button', { type: 'button', textContent: label, title: names.join('、') });
-    b.addEventListener('click', () => { document.activeElement?.blur(); room.useItems(names); });
+    b.addEventListener('click', () => { document.activeElement?.blur(); touched = new Set(); room.useItems(names); });
     return b;
   }));
 }
 
 function renderWardrobe(s) {
   const mine = s.players.find((p) => p.id === room.me.id)?.cat;
-  $('wardrobe').hidden = mine === undefined;
+  if (mine === undefined && $('wardrobe').open) $('wardrobe').close();
   if (!$('cats-pick').children.length) {
     $('cats-pick').append(...CATS.map(([, name], i) => {
       const b = document.createElement('button');
@@ -407,6 +457,7 @@ function drawQr() {
   path.setAttribute('d', d);
   svg.append(path);
   $('qr').replaceChildren(svg);
+  $('qr-mini').replaceChildren(svg.cloneNode(true));
 }
 
 function inviteLink() {
@@ -416,6 +467,15 @@ function inviteLink() {
   u.searchParams.set('room', room.code);
   if (LOCAL) u.searchParams.set('net', 'local');
   return u.href;
+}
+
+// 不支援 closedby 的瀏覽器（Safari）也能點外面關閉
+for (const box of document.querySelectorAll('dialog')) {
+  if ('closedBy' in HTMLDialogElement.prototype) break;
+  box.addEventListener('click', (e) => {
+    const q = box.getBoundingClientRect();
+    if (e.target === box && (e.clientX < q.left || e.clientX > q.right || e.clientY < q.top || e.clientY > q.bottom)) box.close();
+  });
 }
 
 function unmount() {
@@ -464,8 +524,24 @@ function resultNames(s) {
   return s.items.map((item, k) => ({ ...item, k, list: s.players.filter((p) => prizes[p.id] === k) })).filter((x) => x.count > 0);
 }
 
+// 自己抽到什麼，放最大、最先看到
+function renderMine(s) {
+  const { prizes, forfeits } = room.result.outcome;
+  const me = s.players.find((p) => p.id === room.me.id);
+  const k = prizes[room.me.id];
+  const wish = s.wishes[room.me.id]?.w ?? -1;
+  const [label, big, mood] = k !== undefined ? [wish === k ? '如願抽到' : '你抽到', s.items[k].name, wish >= 0 && wish !== k ? 'sad' : 'cheer']
+    : forfeits.includes(room.me.id) ? ['你鎖定後沒有公開', '視同棄權', 'sad'] : ['這一局結束了', '所有貓都到家了', 'cheer'];
+  const key = JSON.stringify([label, big, mood, me?.cat]);
+  if ($('mine').dataset.key === key) return;
+  $('mine').dataset.key = key;
+  $('mine').className = `mine${k === undefined ? '' : ` item${k}`}`;
+  $('mine').replaceChildren(...(me ? [node('img', { src: catImage(me.cat, mood), alt: '' })] : []), node('p', {}, node('span', { textContent: label }), node('strong', { textContent: big })));
+}
+
 function renderResult(s) {
   const { outcome, digest } = room.result;
+  renderMine(s);
   $('lists').replaceChildren(...resultNames(s).map(({ name, k, list }) => node('section', {},
     node('h2', { className: `item${k}`, textContent: name }),
     node('ul', {}, ...list.map((p) => node('li', {
@@ -500,6 +576,7 @@ function renderWishes(s) {
   const { prizes } = room.result.outcome;
   const list = s.players.filter((p) => s.wishes[p.id]?.w >= 0);
   $('wishes').hidden = list.length === 0;
+  $('wish-count').textContent = `${list.filter((p) => prizes[p.id] === s.wishes[p.id].w).length} 人如願，共 ${list.length} 人`;
   $('wish-list').replaceChildren(...list.map((p) => {
     const { w } = s.wishes[p.id];
     const ok = prizes[p.id] === w;
@@ -573,13 +650,15 @@ $('leave').addEventListener('click', () => {
 });
 $('add-item').addEventListener('click', () => { room.addItem(); $('item-names').lastChild.querySelector('input').focus(); });
 $('even').addEventListener('click', () => room.splitEvenly());
-for (const b of $('host-setup').querySelectorAll('[data-step], [data-go]')) b.addEventListener('click', () => goStep(Number(b.dataset.step ?? b.dataset.go)));
+for (const b of $('host-setup').querySelectorAll('[data-step]')) b.addEventListener('click', () => goStep(Number(b.dataset.step)));
+$('next').addEventListener('click', goNext);
 $('begin').addEventListener('click', () => {
   const names = room.s.items.map((x) => x.name);
   if (!room.begin()) return;
   try { disk.setItem(LAST_ITEMS, JSON.stringify(names)); } catch { /* 存不了就沒有「用上次的項目」 */ }
   drawTemplates();
 });
+$('open-qr').addEventListener('click', () => $('qr-box').showModal());
 $('sit').addEventListener('click', () => { room.play(room.me.name); render(); });
 for (const id of ['again', 'void-again']) $(id).addEventListener('click', () => room.again());
 $('copy-link').addEventListener('click', () => copy(inviteLink(), '已複製邀請連結'));
