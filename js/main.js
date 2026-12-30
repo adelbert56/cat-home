@@ -6,6 +6,7 @@ import { GAMES, DEFAULT_GAME } from './games/index.js';
 import { CODE_CHARS, MIN_PLAYERS, MAX_PLAYERS, cleanName, cleanCode, isCode } from './check.js';
 import { MAX_ITEMS, MIN_ITEMS } from './items.js';
 import { randomHex } from './hash.js';
+import { feeling, wishLine } from './games/mood.js';
 import { MAX_RIVALS, Table } from './solo/table.js';
 import { characterOf } from './solo/npc.js';
 import { makeCipher } from './whisper.js';
@@ -597,13 +598,15 @@ function renderMine(s) {
   const me = s.players.find((p) => p.id === room.me.id);
   const k = prizes[room.me.id];
   const wish = s.wishes[room.me.id]?.w ?? -1;
-  const [label, big, mood] = k !== undefined ? [wish === k ? '如願抽到' : '你抽到', s.items[k].name, wish >= 0 && wish !== k ? 'sad' : 'cheer']
-    : forfeits.includes(room.me.id) ? ['你鎖定後沒有公開', '視同棄權', 'sad'] : ['這一局結束了', '所有貓都到家了', 'cheer'];
-  const key = JSON.stringify([label, big, mood, me?.cat]);
+  const forfeit = forfeits.includes(room.me.id);
+  const felt = feeling(s.items, k, wish, { forfeit });
+  const { mood, note } = felt;
+  const [label, big] = k !== undefined ? [felt.label, s.items[k].name] : forfeit ? ['你鎖定後沒有公開', '視同棄權'] : ['這一局結束了', '所有貓都到家了'];
+  const key = JSON.stringify([label, big, mood, note, me?.cat]);
   if ($('mine').dataset.key === key) return;
   $('mine').dataset.key = key;
   $('mine').className = `mine${k === undefined ? '' : ` item${k}`}`;
-  $('mine').replaceChildren(...(me ? [node('img', { src: catImage(me.cat, mood), alt: '' })] : []), node('p', {}, node('span', { textContent: label }), node('strong', { textContent: big })));
+  $('mine').replaceChildren(...(me ? [node('img', { src: catImage(me.cat, mood), alt: '' })] : []), node('p', {}, node('span', { textContent: label }), node('strong', { textContent: big }), ...(note ? [node('span', { className: 'aside', textContent: note })] : [])));
 }
 
 function renderResult(s) {
@@ -647,7 +650,7 @@ function renderWishes(s) {
   $('wish-list').replaceChildren(...list.map((p) => {
     const { w } = s.wishes[p.id];
     const ok = prizes[p.id] === w;
-    return node('li', { className: ok ? 'ok' : '' }, node('b', { textContent: p.id === room.me.id ? `${p.name}（你）` : p.name }), `想要「${s.items[w].name}」，${ok ? '如願' : '落空'}`);
+    return node('li', { className: ok ? 'ok' : '' }, node('b', { textContent: p.id === room.me.id ? `${p.name}（你）` : p.name }), wishLine(s.items, prizes[p.id], w));
   }));
 }
 
@@ -668,7 +671,7 @@ function resultText() {
 
 function awardsText() {
   const { s } = room;
-  const wishes = s.players.filter((p) => s.wishes[p.id]?.w >= 0).map((p) => `${p.name}想要「${s.items[s.wishes[p.id].w].name}」，${room.result.outcome.prizes[p.id] === s.wishes[p.id].w ? '如願' : '落空'}`);
+  const wishes = s.players.filter((p) => s.wishes[p.id]?.w >= 0).map((p) => `${p.name}${wishLine(s.items, room.result.outcome.prizes[p.id], s.wishes[p.id].w)}`);
   return [resultText(), '', '頒獎', ...prizesOf(s).map(({ title, who, text }) => `${title}：${namesOf(s, who)}（${text}）`),
     ...(wishes.length ? ['', '當初許的願', ...wishes] : [])].join('\n');
 }

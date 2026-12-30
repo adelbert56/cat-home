@@ -19,6 +19,7 @@
 //   validWhisper(board, w), whispers    悄悄話的內容檢查；whispers 為 true 時開局會交換公鑰
 //   awards(events, players)              賽後頒獎，回傳 [{ title, who, text }]
 //   paced                               true 表示訊息照時段輪流送，互動多的玩法用
+//   結果的表情（高興或難過）一律用 mood.js 的 feeling()，不要各自判斷
 //   mount(el, api)                      畫面，回傳 { update(view), destroy() }；規則測試不會用到
 import { rules } from './cats/rules.js';
 import { mount } from './cats/view.js';

@@ -1,6 +1,7 @@
 // 貓咪回家快速模式的畫面。鏡頭與元件在 scene.js。
 import { FLOORS, LAMP_FLOOR, MOVES, can, resolve, timeline } from './rules.js';
 import { propImage } from './art.js';
+import { feeling } from '../mood.js';
 import { H, SY, clamp, createScene, el, image, pathY } from './scene.js';
 
 const LABEL = {
@@ -165,6 +166,7 @@ export function mount(root, api) {
     } else if (step.kind === 'door') {
       camera({ all: false, x: S.lane.x[step.i], y: H });
       openDoor(step.i, v.outcome.doors);
+      pose(board.order[step.i], feeling(v.items, v.outcome.doors[step.i]).mood);
     } else if (step.kind === 'end') finalWords(board.order);
   }
 
@@ -265,7 +267,11 @@ export function mount(root, api) {
           draw({ order: board.order, planks: board.planks, doors: v.outcome?.doors });
           followMe(board.order, H);
         }
-        if (v.outcome) finalWords(board.order);
+        if (v.outcome) {
+          finalWords(board.order);
+          const { prizes, forfeits } = v.outcome;
+          board.order.forEach((id) => pose(id, feeling(v.items, prizes[id], -1, { forfeit: forfeits.includes(id) }).mood));
+        }
         scene = `after${turn}done`;
         return;
       }

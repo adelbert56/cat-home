@@ -636,6 +636,8 @@ const cases = {
       await p.goto(site.url);
       const timers = await p.evaluate(() => window.timers.size);
       await shot(p, `單機-首頁-${viewport.width}`);
+      // 12 隻貓 8 個姿勢都下載完，才算可以斷網
+      const ready = () => p.waitForFunction(() => new Set(performance.getEntriesByType('resource').filter((e) => /cats\/\w+-\w+\.webp/.test(e.name) && e.responseEnd > 0).map((e) => e.name)).size >= 96, null, { timeout: 20000 });
       let clicks = 0;
       const click = async (what) => { clicks += 1; await what.click(); };
       await click(p.locator('#solo'));
@@ -643,7 +645,7 @@ const cases = {
       await p.waitForFunction(() => document.getElementById('count').textContent === '4 人' && !document.getElementById('begin').disabled, null, { timeout: 8000 });
       // 沒填就開始會指出缺哪裡，不會偷偷幫忙填
       assert.deepEqual(await p.locator('#item-names input').evaluateAll((x) => x.map((i) => i.value)), ['', '']);
-      await p.waitForLoadState('networkidle');
+      await ready();
       await ctx.setOffline(true);
       await p.click('#begin');
       assert.deepEqual(await p.locator('.wrong').allTextContents(), ['還沒填名稱', '還沒填名稱']);
@@ -669,7 +671,7 @@ const cases = {
       await ctx.setOffline(false);
       await p.reload();
       await p.waitForFunction(() => document.getElementById('stage').dataset.phase, null, { timeout: 15000 });
-      await p.waitForLoadState('networkidle');
+      await ready();
       await ctx.setOffline(true);
       assert.match(p.url(), /solo=1/);
       if (mode === 'wits') await inspect(p);
@@ -685,13 +687,25 @@ const cases = {
       const layers = turns.filter((x, i) => x !== null && i > (mode === 'wits' ? 4 : 2));
       console.log(`  ${mode} 每回合出手的電腦貓：${turns.map((x) => x ?? '話').join(' ')}`);
       assert.ok(layers.length >= 3 && turns.at(mode === 'wits' ? 5 : -1) >= 1 && layers.filter((x) => x === 0).length <= (mode === 'wits' ? 3 : 0), `${turns}`);
+      // 抽獎的表情：大樓裡每一隻與結果卡都要和抽到的項目一致
+      await p.waitForTimeout(400);
+      const faces = await p.evaluate(() => {
+        const got = Object.fromEntries([...document.querySelectorAll('#lists section')].flatMap((x) => [...x.querySelectorAll('li')].map((y) => [y.textContent.replace(/^.*（你）$/, '你'), x.querySelector('h2').textContent])));
+        const pose = (img) => img.src.match(/-(\w+)\.webp/)[1];
+        return { cats: [...document.querySelectorAll('.stage .cat')].map((c) => [got[c.querySelector('.tag').textContent], pose(c.querySelector('.b img'))]), mine: [got['你'], pose(document.querySelector('#mine img'))] };
+      });
+      assert.equal(faces.cats.length, rivals + 1);
+      [...faces.cats, faces.mine].forEach(([item, pose]) => assert.equal(pose, item === '再接再厲' ? 'sad' : 'cheer', `${item} ${pose}`));
+      console.log(`  ${mode} 表情：${faces.cats.map((x) => x.join(' ')).join('、')}`);
       const r = await outcome(p);
       assert.equal(r.forfeit, false);
       assert.equal(r.lists.reduce((n, [, x]) => n + x.length, 0), rivals + 1);
       assert.equal(await p.locator('#banner').isVisible(), false);
       assert.deepEqual(await broken(), []);
       await p.waitForTimeout(1500);
+      p.full = true;
       await shot(p, `單機-結果-${viewport.width}`);
+      p.full = false;
       await p.evaluate(() => { clearInterval(window.autoplay); clearInterval(window.inspector); });
       await p.click('#leave');
       await visible(p.locator('#home'));
