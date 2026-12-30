@@ -164,6 +164,22 @@ html { scroll-padding-bottom: 6rem; }
 .count-sum { font-weight: 700; margin-bottom: .4rem; }
 .count-sum.bad { color: var(--bad); }
 .quiet { border-width: 1px; font-size: 1rem; padding: .2rem .8rem; }
+.rivals { border: 0; padding: 0; margin: 0 0 .5rem; display: grid; grid-template-columns: repeat(5, 1fr); gap: .35rem; }
+.rivals legend { font-size: 1.2rem; font-weight: 700; margin-bottom: .3rem; }
+.rivals label { position: relative; display: grid; place-items: center; min-height: 2.75rem; border: 2px solid var(--line); border-radius: .5rem; font-weight: 700; cursor: pointer; }
+.rivals input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer; }
+.rivals label:has(:checked) { background: #fff6df; color: #14213f; border-color: #fff6df; }
+.rivals label:has(:focus-visible) { outline: 3px solid #9fe0c4; outline-offset: 3px; }
+.alone { margin-top: .9rem; }
+#setup [data-panel] + [data-panel]:not([hidden]) { margin-top: .75rem; }
+@media (max-width: 51.99rem) {
+  #home .roof { height: 8.6rem; }
+  #home .roof img { height: 5.4rem; top: 2.2rem; }
+  #home .intro { margin-bottom: .6rem; line-height: 1.45; }
+  #home .music-cue { margin-bottom: .4rem; }
+  #home .join { margin-top: .9rem; }
+}
+.alone button { width: 100%; border-color: var(--accent); }
 .modes { border: 0; padding: 0; display: grid; gap: .4rem; margin: .4rem 0; }
 .modes label { display: grid; grid-template-columns: auto 1fr; gap: 0 .6rem; align-items: center; border: 2px solid var(--line); border-radius: .5rem; padding: .4rem .7rem; cursor: pointer; }
 .modes label:has(:checked) { border-color: var(--accent); background: #2a3a66; }

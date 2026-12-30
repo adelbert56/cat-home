@@ -25,7 +25,7 @@ const check = () => {
   const leaf = [...document.querySelectorAll('body *')].filter((e) => shown(e) && [...e.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim()));
   const area = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
   const name = (e) => `${e.tagName.toLowerCase()}「${e.textContent.trim().slice(0, 14)}」`;
-  const floats = (e) => e.closest('.actions, dialog, .toast');
+  const floats = (e) => e.closest('.actions, dialog, .toast, [popover]');
   const list = leaf.map((e) => ({ e, r: area(e) })).filter(({ r }) => r.width > 0);
   list.forEach(({ e, r }, i) => {
     if (r.left < -1 || r.right > innerWidth + 1) out.push(`超出 ${name(e)}`);
@@ -73,6 +73,13 @@ const next = (p) => p.locator('#next:visible, [data-panel]:not([hidden]) [data-g
 
 const host = await device();
 await snap(host, '首頁');
+await host.click('#solo');
+await host.waitForFunction(() => document.getElementById('count').textContent === '4 人' && !document.getElementById('lobby').hidden);
+await snap(host, '單機選對手');
+await host.click('#sound');
+await snap(host, '聲音選單');
+await host.keyboard.press('Escape');
+await host.click('#leave');
 await host.fill('#name', NAMES[0]);
 await host.click('[data-act=create]');
 await host.waitForFunction(() => !document.getElementById('lobby').hidden);

@@ -57,9 +57,25 @@
 
 每層 15 秒。處理順序是先搭橋，再拆橋與裝睡，貓過橋後才輪到魚乾。第 3 層走完亮一扇門，露出它後面的項目，第 5 層走完全部開門。
 
-### 音效與動態
+### 自己玩，跟電腦對戰
 
-右上角可以開音效，預設關閉，會記住選擇。聲音由 `js/sound.js` 即時合成，不下載檔案。裝置設定「減少動態效果」時，不震動、不閃、不撒紙花，文字資訊都還在。
+首頁按「自己玩，跟電腦對戰」，選 1 到 5 隻電腦貓就能開始，兩種玩法都有。不用房號、不連任何服務，進到選對手的畫面後就算斷網也能玩完。重新整理會回到原局，按「離開」就收掉。
+
+| 電腦貓 | 個性 |
+| :--- | :--- |
+| 電腦老實米糕 | 說到做到，很少說謊 |
+| 電腦愛騙布丁 | 十句有八九句是假的，愛放假橋 |
+| 電腦搗蛋花生 | 愛拆橋、換位置、嗆聲，不太在乎自己去哪 |
+| 電腦膽小豆花 | 常裝睡、常求和 |
+| 電腦精明芝麻 | 想得最遠，會記得你愛出什麼拳 |
+
+每隻電腦貓都是一個完整的 `Room`，用記憶體互傳訊息，走同一套規則、承諾與驗算。牠們只收得到一般玩家也收得到的訊息；`js/solo/npc.js` 的 `look()` 再把畫面上還看不到的（沒露餡的假橋、本層誰說謊）拿掉。
+
+### 音樂、音效與動態
+
+右上角喇叭打開選單，音樂與音效各有開關，預設關閉，會記住選擇。瀏覽器規定要先碰過畫面才能出聲，還沒出聲前會提示「點一下」。切到別的分頁會停住，回來接著放。
+
+音樂是原創的 32 小節，由 `js/music.js` 即時合成，不下載檔案。首頁、等候室與結果是輕鬆版，遊戲中節奏較重，放話與對決是緊張版；三種共用同一個速度，在下一拍淡入淡出。音效響起時音樂會自動讓小聲。裝置設定「減少動態效果」時，不震動、不閃、不撒紙花，文字資訊都還在。
 
 ## 開獎項目
 
@@ -86,6 +102,9 @@ npm run test:e2e -- --fake lobby errors offline local sametab reconnect takeover
 npm run test:e2e -- --fake n2 n3 n6   # 快速模式：指定人數玩完整場並檢查版面，另有 n7、n12
 npm run test:e2e -- --fake w2 w3      # 鬥智模式：另有 w4、w6（真人速度）、w7、w12
 npm run test:e2e -- --fake wtalk wreconnect whost_talk whost_duel   # 放話與悄悄話、斷線、房主離線
+npm run test:e2e -- --fake solo sound  # 單機版（斷網、重新整理）與聲音
+node tests/solo-stats.mjs 0 200        # 單機版自動玩 200 局，列出各個性的如願率與說謊次數，約 1 分半
+node tests/music-render.mjs 資料夾     # 三種音樂情境各輸出 40 秒 wav，並量音量、爆音與循環接縫
 npm run test:e2e -- --fake version    # 版本標記與「請重新整理」提示
 SHOTS=資料夾 node tests/pages.mjs 6    # 首頁、設定、等候室、結果：四種寬度截圖、頁高、重疊、截斷、對比、按鈕大小
 SEEDS=0-200 node --test tests/peak.test.mjs   # 12 人連按，固定種子跑 200 局量最忙的一秒，約 3 分鐘
@@ -112,7 +131,8 @@ npm run test:e2e -- w12               # 不加 --fake 就走真的 Supabase
 | `js/games/cats/` | 快速模式：`rules.js` 規則、`view.js` 畫面。`scene.js` 鏡頭與貓、`art.js` 圖片，兩種模式共用 |
 | `js/games/wits/` | 鬥智模式：`rules.js` 規則、`view.js` 畫面 |
 | `js/whisper.js` | 悄悄話加密 |
-| `js/sound.js` | 音效合成 |
+| `js/sound.js`、`js/music.js` | 聲音開關與音效、背景音樂 |
+| `js/solo/` | 單機版：`npc.js` 電腦貓的腦袋、`table.js` 記憶體連線與存檔 |
 | `scripts/stamp.mjs` | 替 js 與 css 加版本標記 |
 | `js/main.js` | 首頁、等候室與遊戲外框 |
 | `js/vendor/` | supabase-js 2.121.0（MIT）、qrcode-generator 2.0.4（MIT） |

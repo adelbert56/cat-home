@@ -6,10 +6,12 @@ import { GAMES, DEFAULT_GAME } from './games/index.js';
 import { CODE_CHARS, MIN_PLAYERS, MAX_PLAYERS, cleanName, cleanCode, isCode } from './check.js';
 import { MAX_ITEMS, MIN_ITEMS } from './items.js';
 import { randomHex } from './hash.js';
+import { MAX_RIVALS, Table } from './solo/table.js';
+import { characterOf } from './solo/npc.js';
 import { makeCipher } from './whisper.js';
 import { onSound, play as sound, setMusic, setScene, setSfx, soundPrefs, soundState } from './sound.js';
 import { secureInt } from './fair.js';
-import { CATS, catImage, preload } from './games/cats/art.js';
+import { CATS, catImage, preload, preloadMoods } from './games/cats/art.js';
 import qrcode from './vendor/qrcode-2.0.4.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +25,7 @@ const KEEP = 6 * 3600 * 1000;
 const disk = LOCAL ? sessionStorage : localStorage;
 
 let room = null;
+let table = null; // 單機版的牌桌，線上時是 null
 let entering = 0; // 準備進房途中又改去別的地方，就放棄前一次
 let view = null; // 目前掛著的遊戲畫面
 let connectTimer = 0;
@@ -84,11 +87,7 @@ async function enter(code, name, mode, note) {
   });
   step = 1;
   reached = 1;
-  fresh = true;
-  nagged = false;
-  touched = new Set();
-  greeted = new Set();
-  arrived = new Map();
+  forget();
   room.start();
   connectTimer = setTimeout(() => {
     if (room && !room.everUp) showWait('連不上連線服務。請檢查網路後再試一次。', true);
@@ -96,8 +95,32 @@ async function enter(code, name, mode, note) {
   render();
 }
 
+// 單機版：不連線。整桌存成一份，重新整理回到原局；從首頁按進來一律開新的一場。
+const SOLO = 'SOLO';
+async function enterSolo(name, fresh) {
+  quit();
+  showWait('正在請電腦貓就位');
+  const mark = entering;
+  if (!(await lockTab(SOLO))) { showWait('你已經在另一個分頁跟電腦對戰，請回到那個分頁。', true); return; }
+  if (mark !== entering) return;
+  const store = storeFor(SOLO, 'solo');
+  if (fresh) store.clear();
+  table = new Table({ name, code: newCode(), games: GAMES, gameId: DEFAULT_GAME, store, onChange: render, onNotice: () => {}, onEmote: (id, k) => view?.ui.emote?.(id, k) });
+  room = table.room;
+  step = 1;
+  reached = 1;
+  forget();
+  table.start();
+  // 之後斷網也要能換貓、換對手、玩完，所以先把圖備齊
+  const all = CATS.map((_, i) => i);
+  preload(all);
+  preloadMoods(all);
+}
+
 function quit() {
   entering += 1;
+  table?.close();
+  table = null;
   clearTimeout(connectTimer);
   room?.close();
   room = null;
@@ -106,8 +129,18 @@ function quit() {
   unmount();
 }
 
-function setUrl(code) {
+// 換一間房，畫面上的小記憶全部歸零
+function forget() {
+  fresh = true;
+  nagged = false;
+  touched = new Set();
+  greeted = new Set();
+  arrived = new Map();
+}
+
+function setUrl(code, solo = false) {
   const u = new URL(location.href);
+  if (solo) u.searchParams.set('solo', '1'); else u.searchParams.delete('solo');
   if (code) u.searchParams.set('room', code); else u.searchParams.delete('room');
   u.hash = '';
   history.replaceState(null, '', u);
@@ -204,8 +237,8 @@ function render() {
   if (!$('home').hidden && room.mode === 'watch' && s.phase === 'lobby') return;
   // 有舊存檔時要先連上，才知道房間還在不在。
   if (!room.everUp) return;
-  setUrl(room.code);
-  $('top-code').hidden = s.phase === 'lobby'; // 等候室自己有大大的房號
+  setUrl(table ? null : room.code, !!table);
+  $('top-code').hidden = !!table || s.phase === 'lobby'; // 等候室自己有大大的房號
   $('top-code').querySelector('strong').textContent = room.code;
   $('leave').hidden = false;
   const bad = room.fault !== null;
@@ -233,6 +266,8 @@ function renderLobby(s) {
   $('sit').hidden = room.isPlayer() || room.mode === 'join';
   $('sit').disabled = n >= MAX_PLAYERS;
   const hostName = s.players.find((p) => p.id === s.host)?.name ?? '';
+  $('invite').hidden = !!table;
+  $('crowd-word').textContent = table ? '這一場的貓' : '已經到的貓';
   $('lobby-note').textContent = host ? '' : `等房主「${hostName}」按開始`;
   // 房主先邀請再設定；來賓已經在房間裡，邀請放最後
   const place = host ? $('setup') : $('lobby-actions');
@@ -265,8 +300,9 @@ function renderPeople(s) {
   const seats = Math.min(MAX_PLAYERS, Math.max(4, Math.ceil(n / 4) * 4));
   box.replaceChildren(...list.map((p) => {
     const tags = [p.me && '你', p.host && '房主', p.away && '斷線中', p.joining && '連線中'].filter(Boolean).join('、');
-    const kids = [node('img', { src: catImage(p.cat, 'cheer'), alt: CATS[p.cat][1] }), node('span', { className: 'who', textContent: p.name }),
-      node('small', { textContent: p.me ? `${p.host ? '房主，' : ''}換貓` : tags })];
+    const npc = table && characterOf(p.name);
+    const kids = [node('img', { src: catImage(p.cat, npc?.cat === p.cat ? npc.pose : 'cheer'), alt: CATS[p.cat][1] }), node('span', { className: 'who', textContent: p.name }),
+      node('small', { textContent: npc ? npc.label : p.me ? `${p.host && !table ? '房主，' : ''}換貓` : tags })];
     const li = node('li', { className: `${p.away ? 'away' : ''} ${p.me ? 'me' : ''} ${greeted.has(p.id) ? '' : 'new'}` });
     if (p.me) {
       const b = node('button', { type: 'button', id: 'my-cat' }, ...kids);
@@ -324,7 +360,10 @@ function renderSetup(s, host, n) {
     if (k === step) b.setAttribute('aria-current', 'step');
     b.classList.toggle('done', k < 3 && reached > k && !problems.some((p) => p.step === k));
   }
-  for (const p of $('host-setup').querySelectorAll('[data-panel]')) p.hidden = Number(p.dataset.panel) !== step;
+  // 單機版不必等人，項目與玩法放在同一頁，名額照人數平均分
+  for (const p of $('host-setup').querySelectorAll('[data-panel]')) p.hidden = table ? p.dataset.panel === '2' : Number(p.dataset.panel) !== step;
+  $('steps').hidden = !!table;
+  $('rivals').hidden = !table;
 
   // 名稱欄位：只有項數改變才重建，免得打字打到一半失去焦點
   const names = $('item-names');
@@ -401,6 +440,14 @@ function renderSetup(s, host, n) {
   $('next').textContent = step === 1 ? '下一步，分配名額' : step === 2 ? '下一步，選玩法' : problems.length ? `${problems[0].text}，去修改` : '';
   $('begin').textContent = wait ? `等朋友加入，至少 ${MIN_PLAYERS} 人` : `${n} 人到齊，開始`;
   $('begin').disabled = wait || !room.up;
+  if (table) {
+    $('items-view').hidden = true;
+    $('next').hidden = true;
+    $('begin').hidden = false;
+    $('begin').disabled = !table.ready();
+    $('begin').textContent = `跟 ${table.rivals()} 隻電腦貓開始`;
+    for (const x of $('rivals').querySelectorAll('input')) x.checked = Number(x.value) === table.rivals();
+  }
 }
 
 // 這一步還有缺就留在原地，跳到缺的那一格；最後一步發現有缺，就回到那一步
@@ -615,7 +662,7 @@ function forfeitText(s) {
 function resultText() {
   const { s } = room;
   const lines = resultNames(s).map(({ name, list }) => `${name}（${list.length} 人）：${list.map((p) => p.name).join('、') || '無'}`);
-  return [`貓咪回家　房號 ${room.code}　第 ${s.round} 局`, ...lines, forfeitText(s), `驗算碼 ${room.result.digest.slice(0, 6).toUpperCase()}`]
+  return [`貓咪回家　${table ? '跟電腦對戰' : `房號 ${room.code}`}　第 ${s.round} 局`, ...lines, forfeitText(s), `驗算碼 ${room.result.digest.slice(0, 6).toUpperCase()}`]
     .filter(Boolean).join('\n');
 }
 
@@ -657,6 +704,17 @@ $('form').addEventListener('submit', (e) => {
   else if (room?.code === code && room.s) { show('wait'); $('wait-text').textContent = '正在加入房間'; room.play(name); render(); }
   else enter(code, name, 'join', '正在加入房間');
 });
+$('solo').addEventListener('click', () => {
+  const name = cleanName($('name').value) || '玩家'; // 自己玩不必先取名字
+  if ($('name').value) pref(name);
+  // 不和電腦貓同名，才分得出誰是誰
+  enterSolo(characterOf(name) ? '玩家' : name, true);
+});
+$('rivals').append(...Array.from({ length: MAX_RIVALS }, (_, i) => {
+  const input = node('input', { type: 'radio', name: 'rivals', value: i + 1 });
+  input.addEventListener('change', () => { table?.setRivals(i + 1); render(); });
+  return node('label', {}, input, node('span', { textContent: `${i + 1} 隻` }));
+}));
 $('other').addEventListener('click', () => { quit(); setUrl(null); showHome(''); });
 $('wait-retry').addEventListener('click', () => location.reload());
 $('wait-back').addEventListener('click', () => { quit(); setUrl(null); showHome(''); });
@@ -664,6 +722,7 @@ $('leave').addEventListener('click', () => {
   if (room.s?.phase !== 'lobby' && !['done', 'void'].includes(room.s?.phase) && room.isPlayer()
     && !window.confirm('這一局還沒結束，確定要離開嗎？你的貓會繼續走，但不會再出招。')) return;
   room.leave();
+  if (table) storeFor(SOLO).clear();
   quit();
   setUrl(null);
   showHome('');
@@ -673,6 +732,7 @@ $('even').addEventListener('click', () => room.splitEvenly());
 for (const b of $('host-setup').querySelectorAll('[data-step]')) b.addEventListener('click', () => goStep(Number(b.dataset.step)));
 $('next').addEventListener('click', goNext);
 $('begin').addEventListener('click', () => {
+  if (table && room.problems().length) { nagged = true; render(); jumpTo(room.problems()[0]); return; }
   const names = room.s.items.map((x) => x.name);
   if (!room.begin()) return;
   try { disk.setItem(LAST_ITEMS, JSON.stringify(names)); } catch { /* 存不了就沒有「用上次的項目」 */ }
@@ -726,6 +786,10 @@ setInterval(() => { if (room?.s && ['pick', 'talk', 'reveal'].includes(room.s.ph
 
 const linked = cleanCode(params.get('room'));
 const save = isCode(linked) ? readSave(linked) : null;
-if (save?.data) enter(linked, save.data.name, 'join', '正在回到房間');
+if (params.has('solo')) {
+  // 重新整理：桌子還在就接著玩，不在就回首頁說清楚
+  if (readSave(SOLO)?.data?.human) enterSolo('玩家', false);
+  else { setUrl(null); showHome('', '上一場跟電腦的對戰已經結束，可以再開一場。', 'code'); }
+} else if (save?.data) enter(linked, save.data.name, 'join', '正在回到房間');
 else if (isCode(linked)) showHome(linked);
 else showHome('', params.get('room') ? '這個連結的房號不正確，請再確認一次。' : '', 'code');

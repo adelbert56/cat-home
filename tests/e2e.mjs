@@ -617,6 +617,94 @@ const cases = {
     assert.deepEqual(p.errors, []);
   },
 
+  // 單機版：斷網、3 次點擊開始、重新整理回到原局、玩完、離開後不留計時器
+  async solo(c) {
+    await Promise.all([['wits', 5, PHONE], ['cats', 2, { width: 1920, height: 1080 }]].map(async ([mode, rivals, viewport]) => {
+      const ctx = await browser.newContext({ viewport, locale: 'zh-TW' });
+      c.push(ctx);
+      await ctx.addInitScript(() => {
+        window.timers = new Set();
+        const [set, clear] = [setInterval, clearInterval];
+        window.setInterval = (...x) => { const id = set(...x); window.timers.add(id); return id; };
+        window.clearInterval = (id) => { window.timers.delete(id); clear(id); };
+      });
+      const p = await ctx.newPage();
+      p.errors = [];
+      p.asked = [];
+      p.on('pageerror', (e) => p.errors.push(String(e)));
+      p.on('websocket', (ws) => p.asked.push(ws.url()));
+      await p.goto(site.url);
+      const timers = await p.evaluate(() => window.timers.size);
+      await shot(p, `單機-首頁-${viewport.width}`);
+      let clicks = 0;
+      const click = async (what) => { clicks += 1; await what.click(); };
+      await click(p.locator('#solo'));
+      await visible(p.locator('#lobby'));
+      await p.waitForFunction(() => document.getElementById('count').textContent === '4 人' && !document.getElementById('begin').disabled, null, { timeout: 8000 });
+      // 沒填就開始會指出缺哪裡，不會偷偷幫忙填
+      assert.deepEqual(await p.locator('#item-names input').evaluateAll((x) => x.map((i) => i.value)), ['', '']);
+      await p.waitForLoadState('networkidle');
+      await ctx.setOffline(true);
+      await p.click('#begin');
+      assert.deepEqual(await p.locator('.wrong').allTextContents(), ['還沒填名稱', '還沒填名稱']);
+      await click(p.getByRole('button', { name: '抽獎' }));
+      assert.ok(await p.locator('#invite').isHidden() && await p.locator('#top-code').isHidden());
+      await p.check(`#rivals input[value="${rivals}"]`);
+      await p.check(`#modes input[value=${mode}]`);
+      await count(p, rivals + 1);
+      const broken = () => p.locator('img').evaluateAll((x) => x.filter((i) => i.complete && !i.naturalWidth && i.src).map((i) => i.src));
+      await p.waitForTimeout(2500);
+      assert.deepEqual(await broken(), []);
+      // 每隻都換上自己的造型；和真人撞到的那隻除外
+      assert.ok((await p.locator('#people li:not(.me) img').evaluateAll((x) => x.map((i) => i.alt))).filter((x) => ['三花貓', '黑貓', '橘貓', '眼鏡摺耳貓', '暹羅貓'].includes(x)).length >= rivals - 1);
+      p.full = true;
+      await shot(p, `單機-選對手-${viewport.width}`);
+      p.full = false;
+      assert.equal((await p.locator('#people .who').allTextContents()).filter((x) => x.startsWith('電腦')).length, rivals);
+      await click(p.locator('#begin'));
+      assert.equal(clicks, 3);
+      const run = () => (mode === 'wits' ? auto(p, 3) : p.evaluate(() => setInterval(() => { const on = [...document.querySelectorAll('.acts:not([hidden]) button:enabled')]; if (on.length) on[Math.floor(Math.random() * on.length)].click(); document.querySelector('.big:enabled')?.click(); }, 900)));
+      if (mode === 'wits') { await inspect(p); await run(); await inStage(p, 'talk', 'talk'); await shot(p, '單機-放話-360'); } else { await atFloor(p, 2); }
+      // 頁面本身要連得到網站才能重新整理，回來後再斷網
+      await ctx.setOffline(false);
+      await p.reload();
+      await p.waitForFunction(() => document.getElementById('stage').dataset.phase, null, { timeout: 15000 });
+      await p.waitForLoadState('networkidle');
+      await ctx.setOffline(true);
+      assert.match(p.url(), /solo=1/);
+      if (mode === 'wits') await inspect(p);
+      await run();
+      await doneCode(p);
+      if (mode === 'wits') await flaws([p]);
+      // 重新整理之後，電腦貓還是每一層都有出手，不是只剩真人自己走完
+      const turns = await p.evaluate(() => {
+        const { data } = JSON.parse(localStorage.getItem('ladderdraw:room:SOLO'));
+        const ids = data.npcs.map((n) => n.id);
+        return data.human.s.log.map((e) => (e.talk ? null : ids.filter((id) => e.reveals[id]).length));
+      });
+      const layers = turns.filter((x, i) => x !== null && i > (mode === 'wits' ? 4 : 2));
+      console.log(`  ${mode} 每回合出手的電腦貓：${turns.map((x) => x ?? '話').join(' ')}`);
+      assert.ok(layers.length >= 3 && turns.at(mode === 'wits' ? 5 : -1) >= 1 && layers.filter((x) => x === 0).length <= (mode === 'wits' ? 3 : 0), `${turns}`);
+      const r = await outcome(p);
+      assert.equal(r.forfeit, false);
+      assert.equal(r.lists.reduce((n, [, x]) => n + x.length, 0), rivals + 1);
+      assert.equal(await p.locator('#banner').isVisible(), false);
+      assert.deepEqual(await broken(), []);
+      await p.waitForTimeout(1500);
+      await shot(p, `單機-結果-${viewport.width}`);
+      await p.evaluate(() => { clearInterval(window.autoplay); clearInterval(window.inspector); });
+      await p.click('#leave');
+      await visible(p.locator('#home'));
+      const left = await p.evaluate(() => window.timers.size);
+      assert.ok(left <= timers + (mode === 'cats' ? 1 : 0), `離開後計時器 ${left}，原本 ${timers}`); // 快速模式多的 1 個是測試自己的
+      assert.deepEqual([p.asked, p.errors], [[], []]);
+      // 桌子收掉了，舊網址要說清楚
+      await ctx.setOffline(false);
+      await p.goto(`${site.url}?solo=1`);
+      assert.match(await p.textContent('#error'), /已經結束/);
+    }));
+  },
+
   // 聲音：第一次來兩個都關；以前開著音效的人音樂也開，碰一下 1 秒內出聲；關閉、切分頁、情境切換；整場後節點不累積
   async sound(c) {
     const ctx = await browser.newContext({ viewport: PHONE, locale: 'zh-TW' });
