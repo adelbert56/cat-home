@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from '../js/games/cats/rules.js';
-import { DOOR_TURN, FLOORS, MOVES, beats, can, feed, fits, forecast, forecastDuel, honest, judge, lay, reveals, rules, tally, validSay, walk } from '../js/games/wits/rules.js';
+import { awards, DOOR_TURN, FLOORS, MOVES, beats, can, feed, fits, forecast, forecastDuel, honest, judge, lay, reveals, rules, tally, validSay, walk } from '../js/games/wits/rules.js';
 import { makeRng } from '../js/fair.js';
 import { ID } from './sim.mjs';
 import { randomActs } from './wits-bot.mjs';
@@ -192,4 +192,21 @@ test('放話內容檢查', () => {
   assert.ok(validSay(b, ID(0), { k: 'gang', to: ID(1) }));
   [{ k: 'gang' }, { k: 'gang', to: ID(0) }, { k: 'gang', to: ID(9) }, { k: 'stay', to: ID(1) }, { k: 'x' }, '不動', null, { k: 'stay', text: '自由輸入' }]
     .forEach((s) => assert.equal(validSay(b, ID(0), s), false, JSON.stringify(s)));
+});
+
+test('頒獎：依事件統計，同分並列，沒發生不頒，最多 4 個', () => {
+  const who = ['a', 'b', 'c'];
+  const e = (kind, x) => ({ floor: 2, kind, ...x });
+  assert.deepEqual(awards([], who), []);
+  // 手算：a 放假橋騙到 b、拆 1 座橋，共 2；b 用魚乾換 c，c 猜拳贏 a 並擋住，各 1
+  const events = [
+    e('tricked', { who: 'b', by: ['a'] }), e('cut', { by: ['a'], g: 0 }), e('fish', { by: 'b', to: 'c' }),
+    e('duel', { a: 'a', b: 'c', winner: 'c', cross: false }), e('blocked', { by: 'c', to: 'a' }), e('duel', { a: 'a', b: 'b', winner: null, cross: true }),
+    e('lie', { who: 'a' }), e('lie', { who: 'b' }), e('truth', { who: 'c' }), e('truth', { who: 'a' }),
+  ];
+  const got = awards(events, who);
+  assert.deepEqual(got.map((x) => [x.title, x.who]), [['搗蛋王', ['a']], ['貓拳王', ['c']], ['大騙子', ['a', 'b']], ['最倒楣的貓', ['a', 'b', 'c']]]);
+  assert.match(got[0].text, /2 次/);
+  // 說過謊的人不能當老實貓
+  assert.deepEqual(awards([e('truth', { who: 'a' }), e('truth', { who: 'a' }), e('lie', { who: 'a' }), e('truth', { who: 'b' })], who).map((x) => [x.title, x.who]), [['大騙子', ['a']], ['老實貓', ['b']]]);
 });

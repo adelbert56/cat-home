@@ -1,6 +1,6 @@
 // 貓咪回家鬥智模式的畫面。一個畫面只問一件事；鏡頭與元件在 ../cats/scene.js。
 import { FLOORS, HANDS, LAST, MOVES, SAYS, WHISPERS, can, fits, forecast, forecastDuel, maxActs } from './rules.js';
-import { preloadMoods, propImage } from '../cats/art.js';
+import { catImage, preloadMoods, propImage } from '../cats/art.js';
 import { H, SY, createScene, el, image, pathY } from '../cats/scene.js';
 
 const LABEL = {
@@ -9,18 +9,35 @@ const LABEL = {
 };
 const DONE = { plank: '搭橋', fake: '假橋', saw: '拆橋', sleep: '裝睡', fish: '魚乾' };
 const arrow = (d) => (d ? (d < 0 ? '←' : '→') : '');
+const UNDER = 128; // 宣告與印章放在貓臉下方多遠
+const EMOTES = [['喵', '喵！', 'meow'], ['挑釁', '來啊', 'taunt'], ['裝可憐', '拜託', 'beg'], ['拍手', '啪啪', 'clap']];
 const ACTS = { fast: '第一幕　熱鬧趕路', gala: '開獎時刻', wits: '第二幕　爾虞我詐', last: '最後決戰' };
 
 export function mount(root, api) {
   root.classList.add('cats', 'wits');
   const stage = el('div', 'stage', root);
-  const letters = el('ul', 'letters', stage);
-  letters.setAttribute('aria-live', 'polite');
+  const ring = el('div', 'arena', stage);
+  ring.hidden = true;
   const side = el('div', 'side', root);
+  // 悄悄話自成一列，不疊在場景上
+  const letters = el('ul', 'letters', side);
+  letters.setAttribute('aria-live', 'polite');
   const bar = el('div', 'bar', side);
   const chip = el('strong', 'chip', bar);
   const dots = el('div', 'dots', bar);
   for (let i = 0; i < FLOORS; i += 1) el('i', '', dots);
+  const emotes = el('div', 'emotes', bar);
+  emotes.setAttribute('role', 'group');
+  emotes.setAttribute('aria-label', '嗆聲');
+  EMOTES.forEach(([label], k) => {
+    const b = el('button', '', emotes, label);
+    b.type = 'button';
+    b.addEventListener('click', () => {
+      if (!api.emote(k)) return;
+      [...emotes.children].forEach((x) => { x.disabled = true; });
+      setTimeout(() => [...emotes.children].forEach((x) => { x.disabled = false; }), 2000);
+    });
+  });
   const head = el('div', 'head', side);
   const msgBox = el('div', 'msg', head);
   msgBox.setAttribute('role', 'status');
@@ -52,8 +69,8 @@ export function mount(root, api) {
   const nameOf = (id) => (id === v.me ? '你' : player(id).name);
   const itemName = (i) => v.items[i].name;
   const list = (ids) => ids.map(nameOf).join('、');
-  const S = createScene(stage, { view: () => v, player, nameOf, itemName });
-  const { world, camera, put, placeTag, pose, face, plank, sign, draw, home, openDoor } = S;
+  const S = createScene(stage, { view: () => v, player, nameOf, itemName, lift: 0.28, crop: true });
+  const { world, camera, put, placeTag, pose, face, plank, sign, draw, home, openDoor, bounce, hop, gossip, cropText, calm } = S;
   world.setAttribute('role', 'img');
 
   // 觀戰的人沒有自己的貓：6 人以下跟著樓層放大看，兩棟樓才看全體。
@@ -78,19 +95,32 @@ export function mount(root, api) {
       b ??= el('div', 'claim', c.box);
       if (b.textContent !== text) b.textContent = text;
       b.classList.toggle('small', [...text].length > 4);
-      const half = b.offsetWidth / 2;
-      const x = Math.max(S.lane.left + half + 4, Math.min(S.lane.right - half - 4, c.x));
-      b.style.left = `${x - c.x}px`;
     });
+    stack('.claim');
+  }
+  // 貓腳下的文字由左到右排，會撞到隔壁就往下錯開一排，不蓋到臉也不互相遮住。
+  function stack(what) {
+    const all = Object.values(S.cats).map((c) => ({ c, e: c.box.querySelector(what) })).filter((x) => x.e).sort((a, b) => a.c.x - b.c.x);
+    const step = Math.max(0, ...all.map(({ e }) => e.offsetHeight)) + 14;
+    const ends = [];
+    for (const { c, e } of all) {
+      const half = e.offsetWidth / 2 + 7;
+      const x = Math.max(S.lane.left + half, Math.min(S.lane.right - half, c.x));
+      let row = ends.findIndex((end) => x - half >= end);
+      if (row === -1) row = ends.length;
+      ends[row] = x + half;
+      e.style.left = `${x - c.x}px`;
+      e.style.top = `${UNDER + row * step}px`;
+    }
+    cropText();
   }
   function stamp(id, ok) {
     const c = S.cats[id];
     c.box.querySelector('.stamp')?.remove();
-    const s = el('div', `stamp ${ok ? 'ok' : 'lie'}`, c.box, ok ? '說話算話' : '騙你的');
-    const half = 80;
-    s.style.left = `${Math.max(S.lane.left + half, Math.min(S.lane.right - half, c.x)) - c.x}px`;
+    el('div', `stamp ${ok ? 'ok' : 'lie'}`, c.box, ok ? '說話算話' : '騙你的');
+    stack('.stamp');
+    if (!ok) gossip(c.x, c.y);
   }
-  const bubble = (id, text, cls = '') => el('div', `fist ${cls}`, S.cats[id].box, text);
   const sweepAway = (what) => world.querySelectorAll(what).forEach((x) => x.remove());
 
   // ---- 動畫 ----
@@ -105,7 +135,7 @@ export function mount(root, api) {
     aimAt(null);
     if (!start) draw({ order: board.order, planks: board.planks, y: -170 });
     else if (scene !== `${v.round}/${floor}/${start.side ?? '-'}`) setUp(start, floor);
-    Object.values(S.cats).forEach((c) => { c.tag.classList.remove('ready'); placeTag(c); });
+    Object.values(S.cats).forEach((c) => { c.tag.classList.remove('ready'); });
     scene = 'moving';
     camera({}, true);
     let t = 0;
@@ -135,6 +165,7 @@ export function mount(root, api) {
   function act(b, last, board, k, mine) {
     const { floor, acts: did } = last;
     const { cats, lane } = S;
+    if (b.kind !== 'meet' && b.kind !== 'fists') closeArena();
     const asleep = (id) => did[id]?.some((a) => a.k === 'sleep');
     const liars = () => new Set(board.events.filter((e) => e.kind === 'lie' && e.floor === floor).map((e) => e.who));
     const caught = (by) => {
@@ -150,11 +181,10 @@ export function mount(root, api) {
       say(any ? '一起亮招' : '這層沒有人出招', v.missing.length ? `${list(v.missing)} 沒有亮招，算沒出招。` : '');
       const order = last.start.order;
       followMe(order, SY[floor]);
-      if (any && k) sweep(b.seconds, mine, order, SY[floor]);
       order.forEach((id, l) => {
         if (asleep(id)) pose(id, 'sleep');
         if (!k || !did[id].length) return;
-        const s = el('div', `say${lane.x[l] + 160 > lane.right ? ' flip' : ''}${did[id].length > 1 ? ' two' : ''}`, cats[id].box);
+        const s = el('div', `say${did[id].length > 1 ? ' two' : ''}`, cats[id].box);
         did[id].forEach((a) => {
           const one = el('div', '', s);
           image(propImage(LABEL[a.k + a.d][1]), one);
@@ -162,14 +192,17 @@ export function mount(root, api) {
         });
         setTimeout(() => s.remove(), b.seconds * 1000);
       });
-      seconds(b.seconds * 0.4, k, () => Object.entries(b.looks).forEach(([id, ok]) => stamp(id, ok)), mine);
+      // 先看清楚誰說了什麼，再收掉宣告、蓋上印章。
+      seconds(b.seconds * 0.4, k, () => { sweepAway('.claim'); Object.entries(b.looks).forEach(([id, ok]) => stamp(id, ok)); }, mine);
       b.built.forEach((g) => plank(floor, g, true));
+      if (k && b.built.length) api.sound('plank');
       showMoves(last);
     } else if (b.kind === 'cut') {
       const fake = b.cut.filter((c) => c.fake);
       say('有橋不能走了', fake.length ? `其中有假橋，是${list(fake.flatMap((c) => c.fake))}放的。` : '');
       b.cut.forEach(({ g }) => drop(floor, g));
       caught(fake.flatMap((c) => c.fake));
+      if (k) api.sound('crack');
     } else if (b.kind === 'go') {
       say('遇到橋就轉彎');
       b.order.forEach((id, l) => {
@@ -180,31 +213,24 @@ export function mount(root, api) {
     } else if (b.kind === 'meet') {
       const mineIs = b.pairs.find((p) => p.a === v.me || p.b === v.me);
       say(mineIs ? `你和${nameOf(mineIs.a === v.me ? mineIs.b : mineIs.a)}在橋上遇到了` : '有貓在橋上遇到了', '準備猜拳，贏的人決定過橋或擋住。');
-      faceOff(b.pairs, floor, k);
-      watchDuels(b.pairs);
+      faceOff(b.pairs);
+      arena(b.pairs);
+      if (k) api.sound('taunt');
     } else if (b.kind === 'fists') {
-      faceOff(b.fights, floor, 0);
-      b.fights.forEach((f) => {
-        bubble(f.a, f.pa ? HANDS[f.pa.h] : '沒出', f.side === 1 ? 'win' : '');
-        bubble(f.b, f.pb ? HANDS[f.pb.h] : '沒出', f.side === -1 ? 'win' : '');
-      });
-      seconds(b.seconds * 0.45, k, () => b.fights.forEach((f) => {
-        if (!f.side) return;
-        pose(f.side === 1 ? f.a : f.b, 'smug');
-        pose(f.side === 1 ? f.b : f.a, f.cross ? 'shock' : 'sad');
-      }), mine);
+      faceOff(b.fights);
+      arena(b.fights);
+      fight(b.fights, b.seconds, k, mine);
       const f = b.fights.find((x) => x.a === v.me || x.b === v.me) ?? b.fights[0];
       say(verdict(f), b.fights.length > 1 ? `同時有 ${b.fights.length} 組對決。` : '');
-      watchDuels(b.fights);
       showFights(b.fights);
     } else if (b.kind === 'cross') {
-      sweepAway('.fist');
       b.pairs.forEach(({ g, a, b: c }) => [[a, 1, g + 1], [c, -1, g]].forEach(([id, f, to]) => {
         pose(id, 'walk');
         face(id, f);
         put(id, lane.x[to], pathY(floor, b.side) - 75, 0.9 * k);
       }));
       const me = b.pairs.find((p) => p.a === v.me || p.b === v.me);
+      if (me) gossip(lane.x[me.g], SY[floor], 1);
       if (me) camera({ all: false, x: lane.x[me.a === v.me ? me.g + 1 : me.g], y: SY[floor] });
     } else if (b.kind === 'trick') {
       const who = b.tricked.flatMap((x) => x.who);
@@ -215,25 +241,27 @@ export function mount(root, api) {
           const f = Math.abs(cats[id].x - lane.x[g]) < 2 ? 1 : -1;
           face(id, f);
           pose(id, 'walk');
-          if (k) put(id, cats[id].x + f * 55, cats[id].y, 0.35);
+          if (k && !calm.matches) cats[id].body.animate([{ transform: 'none' }, { transform: `translateX(${f * 60}px)`, offset: 0.45 }, { transform: `translate(${f * 60}px, 60px) rotate(${f * 25}deg)`, offset: 0.7 }, { transform: 'none' }], { duration: 1100, easing: 'ease-in-out' });
         });
-        seconds(0.45, k, () => { drop(floor, g); fell.forEach((id) => pose(id, 'shock')); }, mine);
+        seconds(0.45, k, () => { drop(floor, g); fell.forEach((id) => pose(id, 'sad')); if (k) api.sound('crack'); }, mine);
       });
       seconds(0.45, k, () => caught(by), mine);
+      if (who.length) gossip(cats[who[0]].x, cats[who[0]].y);
     } else if (b.kind === 'turned') {
-      sweepAway('.fist');
       b.order.forEach((id, l) => {
         if (asleep(id)) return;
         pose(id, 'climb');
         face(id, 1);
         put(id, lane.x[l], cats[id].y, 0.2 * k);
       });
+      stack('.stamp');
       followMe(b.order, SY[floor]);
     } else if (b.kind === 'down') {
       b.order.forEach((id, l) => {
         cats[id].box.classList.add('go');
         put(id, lane.x[l], SY[floor + 1], 0.6 * k);
       });
+      sweepAway('.claim, .stamp');
       followMe(b.order, SY[floor + 1]);
     } else if (b.kind === 'nofish') {
       say(`${nameOf(b.c)}的魚乾沒人理`, b.asleep ? `${nameOf(b.asleep)}在裝睡。` : '');
@@ -246,6 +274,7 @@ export function mount(root, api) {
         if (k) cats[id].box.classList.add('hop');
         put(id, x, SY[floor + 1], 0.8 * k);
       });
+      if (k) api.sound('shock');
       followMe(b.order, SY[floor + 1]);
     } else if (b.kind === 'land') {
       sweepAway('.claim, .stamp');
@@ -254,7 +283,9 @@ export function mount(root, api) {
         face(id, 1);
         cats[id].box.classList.remove('go', 'hop');
         placeTag(cats[id]);
+        if (k) bounce(id);
       });
+      cropText();
       drawStrip(b.order.indexOf(v.me));
     } else if (b.kind === 'gala') {
       setAct('gala');
@@ -270,6 +301,8 @@ export function mount(root, api) {
         door.classList.remove('shake');
         sign(b.i, board.doors[b.i], 1390).classList.add('lit');
         opened = b.i + 1;
+        cropText();
+        if (k) api.sound('door');
         say(`第 ${b.i + 1} 扇門是「${itemName(board.doors[b.i])}」`, b.i + 1 < board.doors.length ? `還有 ${board.doors.length - b.i - 1} 扇。` : '記住你想去哪一扇。');
         drawStrip(board.order.indexOf(v.me));
       }, mine);
@@ -280,42 +313,133 @@ export function mount(root, api) {
       home(b.order, 0.7 * k);
       followMe(b.order, H);
     } else if (b.kind === 'door') {
-      camera({ all: false, x: lane.x[b.i], y: H });
-      openDoor(b.i, board.doors);
+      if (!board.order.includes(v.me)) camera({ all: false, x: lane.x[b.i], y: H });
+      const mineIs = board.order.indexOf(v.me) === b.i;
+      const el0 = world.querySelectorAll('.door')[b.i];
+      if (k) el0.classList.add('shake');
+      seconds(b.seconds * 0.45, k, () => {
+        el0.classList.remove('shake');
+        openDoor(b.i, board.doors);
+        cropText();
+        if (k) api.sound('door');
+        if (!mineIs || !(v.myWish >= 0)) return;
+        const got = board.doors[b.i] === v.myWish;
+        pose(v.me, got ? 'cheer' : 'sad');
+        if (k) { api.sound(got ? 'win' : 'lose'); if (got) confetti(); }
+      }, mine);
     } else if (b.kind === 'end') finalWords(b.order);
+    cropText();
   }
 
   const drop = (floor, g) => world.querySelectorAll(`[data-k="${floor}-${g}"]`).forEach((p) => p.classList.add('cut'));
 
-  function faceOff(pairs, floor, k) {
-    pairs.forEach(({ g, a, b }) => {
-      const reach = Math.max(0, (S.lane.x[g + 1] - S.lane.x[g]) / 2 - 72); // 往橋中間靠，但不要疊在一起
-      [[a, 1, g], [b, -1, g + 1]].forEach(([id, f, l]) => {
-        pose(id, 'punch');
-        face(id, f);
-        put(id, S.lane.x[l] + f * reach, pathY(floor, g) - 75, 0.4 * k);
-      });
+  function faceOff(pairs) {
+    sweepAway('.claim, .stamp');
+    pairs.forEach(({ a, b }) => [[a, 1], [b, -1]].forEach(([id, f]) => { pose(id, 'punch'); face(id, f); }));
+  }
+
+  // ---- 對決擂台：蓋在大樓上，兩隻貓放大，其他變暗 ----
+
+  const isMine = (p) => p.a === v.me || p.b === v.me;
+  let ringKey = '';
+  let fighters = {};
+  function arena(pairs) {
+    const main = pairs.find(isMine) ?? pairs[0];
+    root.classList.toggle('watching', !pairs.some(isMine));
+    const key = JSON.stringify([v.round, pairs.map((p) => [p.g, p.a, p.b])]);
+    ring.hidden = false;
+    if (key === ringKey) return;
+    ringKey = key;
+    fighters = {};
+    ring.replaceChildren();
+    [main.a, main.b].forEach((id, i) => {
+      const box = el('div', `fighter${i ? ' right' : ''}${id === v.me ? ' me' : ''}`, ring);
+      el('strong', '', box, nameOf(id));
+      const body = el('div', 'body', box);
+      const img = image(catImage(player(id).cat, 'punch'), el('span', '', body));
+      fighters[id] = { box, body, img, hand: el('b', '', box, '？') };
+    });
+    el('p', 'result', ring, '猜拳對決');
+    // 同時進行的其他組只放小圖，名字與結果在下方的清單
+    const rest = pairs.filter((p) => p !== main);
+    if (!rest.length) return;
+    const small = el('div', 'bouts', ring);
+    small.setAttribute('aria-hidden', 'true');
+    rest.forEach((p) => {
+      const one = el('div', '', small);
+      fighters[`${p.a}/${p.b}`] = [p.a, p.b].map((id) => image(catImage(player(id).cat, 'punch'), one));
     });
   }
-  // 自己有份就看自己，沒份就看第一組；看得到整棟時沒有差別。
-  function watchDuels(pairs) {
-    const p = pairs.find((x) => x.a === v.me || x.b === v.me) ?? pairs[0];
-    const floor = v.board.mid?.floor ?? v.board.last.floor;
-    camera({ all: false, x: (S.lane.x[p.g] + S.lane.x[p.g + 1]) / 2, y: SY[floor] });
+  function closeArena() {
+    if (ring.hidden) return;
+    ring.hidden = true;
+    ringKey = '';
+    root.classList.remove('watching');
   }
+  function fight(fights, length, k, mine) {
+    const main = fights.find(isMine) ?? fights[0];
+    const [a, b] = [fighters[main.a], fighters[main.b]];
+    const hands = () => {
+      a.hand.textContent = main.pa ? HANDS[main.pa.h] : '沒出';
+      b.hand.textContent = main.pb ? HANDS[main.pb.h] : '沒出';
+    };
+    const settle = () => {
+      ring.querySelector('.result').textContent = main.side ? (main.cross ? '贏家選擇過橋' : '贏家選擇擋住') : '平手，照規則過橋';
+      const mood = (won) => (won ? 'smug' : 'sad');
+      if (main.side) {
+        [[main.a, main.side === 1], [main.b, main.side === -1]].forEach(([id, won]) => {
+          fighters[id].img.src = catImage(player(id).cat, mood(won));
+          fighters[id].box.classList.add(won ? 'win' : 'lost');
+          pose(id, mood(won));
+        });
+      }
+      fights.filter((f) => f !== main && f.side).forEach((f) => {
+        const pair = fighters[`${f.a}/${f.b}`];
+        [[f.a, f.side === 1], [f.b, f.side === -1]].forEach(([id, won], i) => {
+          pair[i].src = catImage(player(id).cat, mood(won));
+          pair[i].classList.toggle('lost', !won);
+          pose(id, mood(won));
+        });
+      });
+    };
+    const ms = length * 1000;
+    if (k && !calm.matches) {
+      // 往後拉、撞上去，碰到的瞬間放慢，再彈開
+      [[a, 1], [b, -1]].forEach(([f, d]) => f.body.animate([
+        { transform: 'none', easing: 'ease-out' }, { transform: `translateX(${-14 * d}%) rotate(${-6 * d}deg)`, offset: 0.3, easing: 'ease-in' },
+        { transform: `translateX(${26 * d}%) rotate(${5 * d}deg)`, offset: 0.42, easing: 'linear' }, { transform: `translateX(${21 * d}%) rotate(${3 * d}deg)`, offset: 0.75, easing: 'ease-out' }, { transform: 'none' },
+      ], { duration: ms * 0.65 }));
+    }
+    seconds((ms * 0.27) / 1000, k, () => {
+      hands();
+      if (!k) return;
+      api.sound('punch');
+      if (calm.matches || document.hidden) return;
+      stage.animate([0, -5, 5, -3, 2, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 300 });
+      for (let i = 0; i < 3; i += 1) {
+        const puff = el('i', 'puff', ring);
+        puff.animate([{ transform: 'translate(-50%, -50%) scale(.2)', opacity: 0.8 }, { transform: `translate(${-50 + (i - 1) * 90}%, ${-70 - (i % 2) * 40}%) scale(1.5)`, opacity: 0 }], { duration: 700, easing: 'ease-out', fill: 'both' }).finished.then(() => puff.remove(), () => {});
+      }
+    }, mine);
+    seconds((ms * 0.55) / 1000, k, settle, mine);
+  }
+
+  function confetti() {
+    if (calm.matches || document.hidden) return;
+    const box = el('div', 'confetti', stage);
+    for (let i = 0; i < 36; i += 1) {
+      const bit = el('i', `item${i % 6}`, box);
+      bit.style.left = `${(i * 37) % 100}%`;
+      bit.animate([{ transform: 'translateY(-20px) rotate(0deg)', opacity: 1 }, { transform: `translate(${((i * 53) % 80) - 40}px, ${stage.clientHeight}px) rotate(${360 + i * 40}deg)`, opacity: 0.9 }],
+        { duration: 1500 + ((i * 97) % 900), delay: (i * 31) % 500, easing: 'ease-in', fill: 'both' });
+    }
+    setTimeout(() => box.remove(), 3000);
+  }
+
   function verdict(f) {
     if (!f.side) return f.pa || f.pb ? `${nameOf(f.a)}和${nameOf(f.b)}平手，照原本的路過橋` : '兩邊都沒出拳，照原本的路過橋';
     const win = f.side === 1 ? f.a : f.b;
     return `${nameOf(win)}贏了，選擇${f.cross ? '過橋' : '擋住'}`;
-  }
-
-  // 手機看不到兩棟樓時，亮招時左右各停一下再回到自己的貓。
-  function sweep(length, mine, order, y) {
-    if (S.lane.x.length <= 6) return;
-    const go = (part, l) => setTimeout(() => { if (mine === token) camera({ all: false, x: S.lane.x[l], y }); }, length * 1000 * part);
-    go(0, 2);
-    go(0.4, Math.min(9, S.lane.x.length - 1));
-    setTimeout(() => { if (mine === token) followMe(order, y); }, length * 1000 * 0.8);
   }
 
   function finalWords(order) {
@@ -327,7 +451,7 @@ export function mount(root, api) {
   }
   // 願望公開後，如願的得意、落空的難過
   function moods() {
-    Object.entries(v.wishes).forEach(([id, { w }]) => { if (w >= 0 && S.cats[id]) pose(id, v.outcome.prizes[id] === w ? 'smug' : 'sad'); });
+    Object.entries(v.wishes).forEach(([id, { w }]) => { if (w >= 0 && S.cats[id]) pose(id, v.outcome.prizes[id] === w ? 'cheer' : 'sad'); });
   }
 
   // ---- 面板 ----
@@ -405,8 +529,7 @@ export function mount(root, api) {
     let a = world.querySelector('.aim');
     if (l === null) { a?.remove(); return; }
     a ??= el('div', 'aim', world);
-    a.style.left = `${S.lane.x[l]}px`;
-    a.style.top = `${SY[floor]}px`;
+    a.style.transform = `translate(${S.lane.x[l]}px, ${SY[floor]}px) translate(-50%, -50%)`;
   }
 
   const inGame = () => v.board.order.includes(v.me);
@@ -561,6 +684,7 @@ export function mount(root, api) {
     root.dataset.phase = phase;
     root.dataset.stage = board.stage;
     panel.hidden = phase === 'done';
+    emotes.hidden = !board.order?.includes(v.me);
     world.setAttribute('aria-label', board.order ? `從左到右：${(board.mid?.now ?? board.order).map(nameOf).join('、')}` : '老公寓');
     const seen = phase === 'show' ? board.last.floor : at;
     if (board.stage !== 'wish') setAct(seen < 2 ? 'fast' : seen >= LAST ? 'last' : 'wits');
@@ -585,6 +709,7 @@ export function mount(root, api) {
       return;
     }
     if (phase === 'done') {
+      closeArena();
       if (scene !== 'done') {
         token += 1;
         scene = 'done';
@@ -604,19 +729,18 @@ export function mount(root, api) {
       token += 1;
       setUp({ order: board.mid?.now ?? board.order, planks: board.planks, side: board.mid?.side, says: board.says }, at);
     }
-    if (scene !== place) { scene = place; if (board.mid) faceOff(board.duel, at, 0); else followMe(board.order, SY[at]); }
+    if (scene !== place) { scene = place; if (!board.mid) followMe(board.order, SY[at]); }
     if (asked !== `${v.round}/${turn}`) {
       asked = `${v.round}/${turn}`;
       choice = v.myMove?.a ?? [];
       ask = { step: v.myTalk?.say ? 'whisper' : 'say' };
-      if (board.stage === 'duel') watchDuels(board.duel);
     }
-    claims(board.stage === 'talk' ? Object.fromEntries(Object.entries(v.talk).filter(([, x]) => x.body?.say).map(([id, x]) => [id, x.body.say])) : board.says);
+    if (board.stage === 'duel') { faceOff(board.duel); arena(board.duel); } else closeArena();
+    claims(board.stage === 'duel' ? {} : board.stage === 'talk' ? Object.fromEntries(Object.entries(v.talk).filter(([, x]) => x.body?.say).map(([id, x]) => [id, x.body.say])) : board.says);
     Object.entries(S.cats).forEach(([id, c]) => {
       const ready = v.placed.includes(id);
       if (c.tag.classList.contains('ready') === ready) return;
       c.tag.classList.toggle('ready', ready);
-      placeTag(c); // 打勾後名牌變寬，重新靠邊
     });
     drawStrip((board.mid?.now ?? board.order).indexOf(v.me));
     const locked = phase === 'seal' || phase === 'reveal';
@@ -641,18 +765,37 @@ export function mount(root, api) {
     const on = v && v.turn > 0 && (v.phase === 'pick' || v.phase === 'talk');
     const left = on ? Math.max(0, Math.ceil((v.until - v.now()) / 1000)) : null;
     const text = left === null ? '' : String(left);
-    if (clock.textContent !== text) clock.textContent = text;
+    if (clock.textContent !== text) {
+      clock.textContent = text;
+      if (left > 0 && left <= 3 && !v.done) api.sound('tick');
+    }
     clock.classList.toggle('hurry', left !== null && left <= 3);
   }, 200);
 
+  // 有人嗆聲：貓跳一下、冒泡泡。擂台上的貓在擂台裡演。
+  function emote(id, k) {
+    const c = S.cats[id];
+    if (!v || !c) return;
+    const [, text, sound] = EMOTES[k];
+    api.sound(sound);
+    hop(id);
+    const boxer = !ring.hidden && fighters[id]?.body;
+    if (!boxer && (c.box.querySelector('.say') || c.tag.classList.contains('off'))) return;
+    const home0 = boxer || c.box;
+    home0.querySelector('.emo')?.remove();
+    const b = el('div', 'emo', home0, text);
+    setTimeout(() => b.remove(), 1500);
+  }
+
   return {
     update,
+    emote,
     destroy() {
       token += 1;
       clearInterval(timer);
       S.destroy();
       api.home.append(api.result);
-      root.classList.remove('cats', 'wits');
+      root.classList.remove('cats', 'wits', 'watching');
       for (const k of ['phase', 'stage', 'act']) delete root.dataset[k];
       root.replaceChildren();
     },

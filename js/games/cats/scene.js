@@ -39,13 +39,24 @@ export function image(src, parent, cls = '') {
   return i;
 }
 
-export function createScene(stage, { view, player, nameOf, itemName }) {
+// 原圖裡沒開燈的窗戶 [x, y, 寬, 高]，有大事發生時會亮起來、探出貓頭。
+const WINDOWS = [[327, 243, 58, 108], [960, 243, 46, 108], [86, 472, 78, 86], [312, 724, 72, 126], [472, 724, 54, 100], [656, 724, 62, 126], [962, 978, 46, 104]];
+// 待機的小動作。只動 transform；做完就停，兩次之間完全不重畫。
+const IDLE = {
+  breathe: [[{ transform: 'none' }, { transform: 'scale(.96, 1.06)' }, { transform: 'none' }], 1300],
+  sway: [[{ transform: 'none' }, { transform: 'rotate(-5deg)' }, { transform: 'rotate(4deg)' }, { transform: 'none' }], 1200],
+  look: [[{ transform: 'none' }, { transform: 'scaleX(-1)', offset: 0.2 }, { transform: 'scaleX(-1)', offset: 0.75 }, { transform: 'none' }], 1300],
+};
+
+/** lift 是自己的貓在畫面高度的幾成；crop 為 true 時，超出畫面的文字整個收起來，不留半截。 */
+export function createScene(stage, { view, player, nameOf, itemName, lift = 0.36, crop = false }) {
   const world = el('div', 'world', stage);
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   let lane = null;
   let cats = {};
   let doorEls = [];
-  let look = { x: 512, y: SY[0], all: false };
+  let look = { x: 512, y: SY[0], all: false, zoom: 1 };
+  let frame = null; // 目前看得到的範圍（原圖座標）
 
   // ---- 鏡頭 ----
 
@@ -62,12 +73,26 @@ export function createScene(stage, { view, player, nameOf, itemName }) {
     else if (lane.x.length === 6) s = Math.max(fit, Math.min(sw / wide, 0.34)); // 和樣本一樣看整棟，手機太矮才跟著走
     else if (lane.x.length < 6) s = Math.max(fit, Math.min(sw / wide, sh / 820));
     else s = sw / wide >= 0.3 ? fit : Math.max(sh / H, sw / 1024); // 手機放不下兩棟時，左右跟著自己的貓
+    s *= calm.matches ? 1 : look.zoom;
     const vw = sw / s;
     const vh = sh / s;
     const left = wide <= vw ? lane.left - (vw - wide) / 2 : clamp(look.x - vw / 2, lane.left, lane.right - vw);
-    const top = H <= vh ? -(vh - H) / 2 : clamp(look.y - vh * 0.36, 0, H - vh);
+    const top = H <= vh ? -(vh - H) / 2 : clamp(look.y - vh * lift, 0, H - vh);
     world.style.transition = quick || calm.matches ? 'none' : '';
     world.style.transform = `scale(${s}) translate(${-left}px, ${-top}px)`;
+    frame = { left, right: left + vw, top, bottom: top + vh };
+    cropText();
+  }
+  function cropText() {
+    if (!crop || !frame) return;
+    const hide = (e, x, y, w, h) => e.classList.toggle('off', x < frame.left - 1 || x + w > frame.right + 1 || y < frame.top - 1 || y + h > frame.bottom + 1);
+    for (const c of Object.values(cats)) {
+      for (const e of c.box.querySelectorAll('.tag, .claim, .stamp')) {
+        const mid = e === c.tag ? 0 : e.offsetWidth / 2; // 名牌以左緣定位，其他以中心定位
+        hide(e, c.x + parseFloat(e.style.left) - mid, c.y + parseFloat(e.style.top), e.offsetWidth, e.offsetHeight);
+      }
+    }
+    for (const e of world.querySelectorAll('.sign')) hide(e, parseFloat(e.style.left) - e.offsetWidth / 2, parseFloat(e.style.top) - e.offsetHeight / 2, e.offsetWidth, e.offsetHeight);
   }
   const watch = new ResizeObserver(() => camera({}, true));
   watch.observe(stage);
@@ -82,8 +107,7 @@ export function createScene(stage, { view, player, nameOf, itemName }) {
   function put(id, x, y, seconds) {
     const c = cats[id];
     c.box.style.setProperty('--d', `${calm.matches ? 0 : seconds}s`);
-    c.box.style.left = `${x}px`;
-    c.box.style.top = `${y}px`;
+    c.box.style.transform = `translate(${x}px, ${y}px)`;
     c.x = x;
     c.y = y;
     placeTag(c);
@@ -104,6 +128,40 @@ export function createScene(stage, { view, player, nameOf, itemName }) {
     c.pose = name;
     c.img.src = catImage(player(id).cat, name);
   }
+  // 一次性的動作；裝置要求減少動態、或分頁在背景時就不演
+  function moveOnce(id, frames, ms) {
+    if (calm.matches || document.hidden || !cats[id]) return;
+    cats[id].body.animate(frames, { duration: ms, easing: 'ease-in-out' });
+  }
+  const bounce = (id) => moveOnce(id, [{ transform: 'none' }, { transform: 'translateY(16px) scale(1.2, .78)' }, { transform: 'translateY(-16px) scale(.9, 1.12)' }, { transform: 'none' }], 420);
+  const hop = (id) => moveOnce(id, [{ transform: 'none' }, { transform: 'scale(1.14, .82)' }, { transform: 'translateY(-46px) scale(.93, 1.1)' }, { transform: 'none' }], 520);
+  const idle = setInterval(() => {
+    if (calm.matches || document.hidden) return;
+    const now = performance.now();
+    for (const [id, c] of Object.entries(cats)) {
+      if (now < c.rest) continue;
+      const first = c.rest === 0;
+      c.rest = now + 1600 + Math.random() * 3200;
+      if (first || c.box.matches('.go, .hop') || c.body.getAnimations().length) continue;
+      const kind = c.pose === 'sleep' ? 'breathe' : ['breathe', 'breathe', 'sway', 'look'][Math.floor(Math.random() * 4)];
+      moveOnce(id, ...IDLE[kind]);
+    }
+  }, 250);
+
+  // 離 (x, y) 最近的窗戶亮燈，有貓探頭看熱鬧。
+  function gossip(x, y, many = 2) {
+    if (calm.matches || document.hidden || !lane) return;
+    const all = WINDOWS.flatMap(([wx, wy, w, h]) => [[wx, wy, w, h], [2048 - wx - w, wy, w, h]]).filter(([wx, , w]) => wx > lane.left && wx + w < lane.right);
+    const crowd = view().players.map((p) => p.cat); // 只用這場已經下載過的貓
+    all.sort((a, b) => Math.hypot(a[0] - x, a[1] - y) - Math.hypot(b[0] - x, b[1] - y)).slice(0, many).forEach(([wx, wy, w, h], i) => {
+      const box = el('div', 'peek', world);
+      Object.assign(box.style, { left: `${wx}px`, top: `${wy}px`, width: `${w}px`, height: `${h}px` });
+      const who = image(catImage(crowd[(i + Math.round(wx)) % crowd.length], 'cheer'), box);
+      box.animate([{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 2200, fill: 'both' }).finished.then(() => box.remove(), () => {});
+      who.animate([{ transform: 'translate(-50%, 90%)' }, { transform: 'translate(-50%, 25%)', offset: 0.35 }, { transform: 'translate(-50%, 25%)', offset: 0.75 }, { transform: 'translate(-50%, 90%)' }], { duration: 2200, fill: 'both', easing: 'ease-in-out' });
+    });
+  }
+
   const face = (id, f) => cats[id].box.style.setProperty('--f', f);
 
   function plank(f, g, fresh) {
@@ -157,7 +215,7 @@ export function createScene(stage, { view, player, nameOf, itemName }) {
       const img = image(catImage(player(id).cat, 'climb'), body);
       const name = nameOf(id);
       const tag = el('div', `tag${[...name].length > 3 ? ' long' : ''}${/^[\x20-\x7e]+$/.test(name) ? ' latin' : ''}`, box, name);
-      cats[id] = { box, img, tag, pose: 'climb' };
+      cats[id] = { box, body, img, tag, pose: 'climb', rest: 0 };
       put(id, lane.x[l], y, 0);
     });
     if (lampAt && !doors) lamp(lampAt);
@@ -179,9 +237,9 @@ export function createScene(stage, { view, player, nameOf, itemName }) {
   }
 
   return {
-    world, camera, followMe, put, placeTag, pose, face, plank, sign, lamp, draw, home, openDoor,
+    world, camera, followMe, put, placeTag, pose, face, plank, sign, lamp, draw, home, openDoor, bounce, hop, gossip, cropText, calm,
     get lane() { return lane; },
     get cats() { return cats; },
-    destroy() { watch.disconnect(); },
+    destroy() { watch.disconnect(); clearInterval(idle); },
   };
 }

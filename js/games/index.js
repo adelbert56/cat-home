@@ -17,15 +17,16 @@
 //   ended(board)                        回合數不固定時，什麼時候算結束
 //   validTalk(board, id, body), hear(board, talk)   公開說話的回合：檢查內容、收進局面
 //   validWhisper(board, w), whispers    悄悄話的內容檢查；whispers 為 true 時開局會交換公鑰
+//   awards(events, players)              賽後頒獎，回傳 [{ title, who, text }]
 //   paced                               true 表示訊息照時段輪流送，互動多的玩法用
 //   mount(el, api)                      畫面，回傳 { update(view), destroy() }；規則測試不會用到
 import { rules } from './cats/rules.js';
 import { mount } from './cats/view.js';
-import { rules as wits } from './wits/rules.js';
+import { awards, rules as wits } from './wits/rules.js';
 import { mount as mountWits } from './wits/view.js';
 
 export const DEFAULT_GAME = wits.id;
 export const GAMES = {
-  [wits.id]: { ...wits, mount: mountWits, label: '鬥智模式', about: '第 2 層走完就開獎，之後放話、騙人、猜拳搶門。約 3 分鐘。' },
+  [wits.id]: { ...wits, awards, mount: mountWits, label: '鬥智模式', about: '第 2 層走完就開獎，之後放話、騙人、猜拳搶門。約 3 分鐘。' },
   [rules.id]: { ...rules, mount, label: '快速模式', about: '每層暗中出一招，最後才開獎，不用說話。約 2 分鐘。' },
 };

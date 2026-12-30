@@ -209,7 +209,7 @@ function settle(board, step, { start, lead = [], events = [] }) {
   }
   if (floor === LAST) {
     beats.push({ kind: 'home', seconds: 1.5, order });
-    for (let i = 0; i < n; i += 1) beats.push({ kind: 'door', seconds: 0.35, i });
+    for (let i = 0; i < n; i += 1) beats.push({ kind: 'door', seconds: 0.35 + (0.75 * i) / (n - 1), i }); // 越後面開得越慢
     beats.push({ kind: 'end', seconds: 1.2, order });
   }
   const stage = floor === LAST ? 'end' : floor === 0 ? 'act' : floor === DOOR_TURN - 1 ? 'wish' : 'talk';
@@ -309,15 +309,15 @@ export const rules = {
 
 /** 給賽後統計用：每個人各做了幾次什麼。 */
 export function tally(events, players) {
-  const out = Object.fromEntries(players.map((id) => [id, { swapped: 0, blocked: 0, tricked: 0, trick: 0, lie: 0, truth: 0, win: 0, lose: 0, fished: 0, cut: 0 }]));
+  const out = Object.fromEntries(players.map((id) => [id, { swapped: 0, blocked: 0, tricked: 0, trick: 0, lie: 0, truth: 0, win: 0, lose: 0, fished: 0, fish: 0, cut: 0, block: 0 }]));
   const add = (id, key) => { if (out[id]) out[id][key] += 1; };
   for (const e of events) {
     if (e.kind === 'swap') { add(e.a, 'swapped'); add(e.b, 'swapped'); }
-    if (e.kind === 'blocked') add(e.to, 'blocked');
+    if (e.kind === 'blocked') { add(e.to, 'blocked'); add(e.by, 'block'); }
     if (e.kind === 'tricked') { add(e.who, 'tricked'); e.by.forEach((id) => add(id, 'trick')); }
     if (e.kind === 'lie' || e.kind === 'truth') add(e.who, e.kind);
     if (e.kind === 'duel' && e.winner) { add(e.winner, 'win'); add(e.winner === e.a ? e.b : e.a, 'lose'); }
-    if (e.kind === 'fish') add(e.to, 'fished');
+    if (e.kind === 'fish') { add(e.to, 'fished'); add(e.by, 'fish'); }
     if (e.kind === 'cut') e.by.forEach((id) => add(id, 'cut'));
   }
   return out;
@@ -350,4 +350,21 @@ export function forecastDuel(board, id, go) {
   const crossed = side.duel ? calmWalk(side.mid) : side.mid.now;
   const next = feed(mid.before, crossed, mid.acts).at(-1)?.order ?? crossed;
   return downFrom(board, next, mid.floor + 1).indexOf(id);
+}
+
+// 依這個順序頒，最多 4 個。count 是算幾次，text 說明得獎原因。
+const PRIZES = [
+  ['搗蛋王', (t) => t.trick + t.cut + t.fish + t.block, (n) => `放假橋、拆橋、換位置、擋路，一共得手 ${n} 次`],
+  ['貓拳王', (t) => t.win, (n) => `猜拳贏了 ${n} 次`],
+  ['大騙子', (t) => t.lie, (n) => `說謊 ${n} 次`],
+  ['最倒楣的貓', (t) => t.tricked + t.fished + t.lose, (n) => `踩空、被換走、猜拳輸，一共 ${n} 次`],
+  ['老實貓', (t) => (t.lie ? 0 : t.truth), (n) => `說到做到 ${n} 次，沒說過謊`],
+];
+/** 賽後頒獎：[{ title, who, text }]。同分並列，沒發生就不頒。 */
+export function awards(events, players) {
+  const t = tally(events, players);
+  return PRIZES.flatMap(([title, count, text]) => {
+    const best = Math.max(0, ...players.map((id) => count(t[id])));
+    return best ? [{ title, who: players.filter((id) => count(t[id]) === best), text: text(best) }] : [];
+  }).slice(0, 4);
 }

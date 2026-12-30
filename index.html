@@ -22,6 +22,7 @@
 <header class="top">
   <h1>貓咪回家</h1>
   <p id="top-code" class="top-code" hidden>房號 <strong></strong></p>
+  <button id="sound" class="sound" type="button" aria-label="音效"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="mute" d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg></button>
   <button id="leave" class="plain" type="button" hidden>離開</button>
 </header>
 <p id="banner" class="banner" role="status" hidden></p>
@@ -125,6 +126,10 @@
     <div id="result-home" hidden>
       <div id="result" hidden>
         <div class="lists" id="lists"></div>
+        <section id="awards" class="awards" hidden>
+          <h2>頒獎</h2>
+          <ul id="award-list"></ul>
+        </section>
         <section id="wishes" class="wishes" hidden>
           <h2>當初許的願</h2>
           <ul id="wish-list"></ul>
@@ -132,6 +137,7 @@
         <p id="forfeit" class="note" hidden></p>
         <div class="row">
           <button id="copy-result" type="button">複製名單</button>
+          <button id="copy-awards" type="button" hidden>連頒獎一起複製</button>
           <button id="again" class="primary" type="button">再來一局</button>
         </div>
         <p id="verified" class="note"></p>

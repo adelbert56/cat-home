@@ -25,16 +25,19 @@ export const T = {
   slotEach: 190, // 自動送出的訊息照加入順序輪流，每人隔這麼久
   handover: 5000, // 換房主後，出招與放話至少再給這麼久（只有 paced 的玩法）
   idle: 5000, // 還沒出招的人，多久後才先送出「未出招」的承諾；大多數人只需要送一次
+  emote: 2000, // 每人多久能嗆聲一次
+  emoteStale: 5000, // 排不到時段的嗆聲，過這麼久就不送了
   relay: 6000, // 公開階段多久後開始幫別人轉送
   lead: 800, // 揭曉後多久開始展示，讓各裝置同時開始
   noRoom: 5000,
 };
 
+const isEmote = (k) => [0, 1, 2, 3].includes(k);
 const HOST_ONLY = new Set(['join', 'cat', 'leave', 'commit', 'talk', 'wish', 'ack']);
 
 export class Room {
-  constructor({ code, me, mode, net, games, gameId, store, cipher = null, now = Date.now, spread = Math.random, onChange = () => {}, onNotice = () => {} }) {
-    Object.assign(this, { code, me, mode, net, games, gameId, store, cipher, now, spread, onChange, onNotice });
+  constructor({ code, me, mode, net, games, gameId, store, cipher = null, now = Date.now, spread = Math.random, onChange = () => {}, onNotice = () => {}, onEmote = () => {} }) {
+    Object.assign(this, { code, me, mode, net, games, gameId, store, cipher, now, spread, onChange, onNotice, onEmote });
     this.s = null;
     this.my = null; // 本局自己的秘密：每回合的亂數、招式與送出過的承諾
     this.online = new Set();
@@ -51,6 +54,9 @@ export class Room {
     this.bookedAt = 0;
     this.heard = []; // 解得開的悄悄話 { round, turn, from, w }
     this.tried = new Set();
+    this.shout = null; // 等著送出的嗆聲 { k, at, since }
+    this.shoutAt = -Infinity; // 上次按的時間
+    this.shouted = new Map(); // 收到每個人嗆聲的時間
     this.offlineSince = new Map();
     this.dirty = false;
     this.pushedAt = 0;
@@ -188,6 +194,41 @@ export class Room {
     return this.talk({ h: wishHash({ room: s.room, round: s.round, id: this.me.id, w, salt }) }, true);
   }
 
+  // 嗆聲只是演出：不進存檔、不影響結果，送不出去就算了。
+  emote(k) {
+    const now = this.now();
+    if (!this.isPlayer() || !this.up || this.fault || this.s.phase === 'lobby' || !this.game().paced || !isEmote(k)) return false;
+    if (this.shout || now - this.shoutAt < T.emote) return false;
+    this.shoutAt = now;
+    this.shout = { k, since: now, at: this.nextSlot(now) };
+    this.onEmote(this.me.id, k);
+    return true;
+  }
+
+  // 用自己空著的時段送，遊戲訊息永遠優先，所以怎麼連按都不會超過訊息上限。
+  sendShout(now) {
+    const { shout, s } = this;
+    if (!shout || now < shout.at) return;
+    if (now - shout.since > T.emoteStale || s.phase === 'lobby') { this.shout = null; return; }
+    const cycle = s.players.length * T.slotEach;
+    // 猜拳時參加的人用另一套較短的時段，人多就先讓他們送完。
+    const crowded = s.phase === 'pick' && s.players.length > 6 && this.step().actors.length < s.players.length;
+    if (crowded || now < this.bookedAt + cycle - T.slotEach / 2) { shout.at = this.nextSlot(now + T.slotEach / 2); return; }
+    this.shout = null;
+    this.bookedAt = now;
+    this.send({ t: 'emote', round: s.round, k: shout.k });
+  }
+
+  takeEmote(m) {
+    const { s } = this;
+    const now = this.now();
+    if (!s || s.phase === 'lobby' || m.round !== s.round || !s.players.some((p) => p.id === m.from)) return;
+    // 對方要等自己的時段才送，間隔會有一點誤差；明顯太密的不演。
+    if (now - (this.shouted.get(m.from) ?? -Infinity) < T.emote * 0.75) return;
+    this.shouted.set(m.from, now);
+    this.onEmote(m.from, m.k);
+  }
+
   setGame(id) {
     if (!this.isHost() || this.s.phase !== 'lobby' || !this.games[id] || this.s.game === id) return;
     this.s.game = id;
@@ -261,6 +302,7 @@ export class Room {
     else if (m.t === 'hello') this.takeHello(m);
     else if (m.t === 'no') this.takeNo(m);
     else if (m.t === 'reveal') this.takeReveal(m);
+    else if (m.t === 'emote') this.takeEmote(m);
     else if (HOST_ONLY.has(m.t)) {
       if (this.isHost()) this.rule(m);
       else if (m.t === 'leave' && m.from === this.s?.host) this.lastHost = Math.min(this.lastHost, this.now() - T.hostLost);
@@ -482,13 +524,20 @@ export class Room {
     });
   }
 
+  // now 之後，自己的下一個時段從什麼時候開始。
+  nextSlot(now, order = this.s.players.map((p) => p.id)) {
+    const cycle = order.length * T.slotEach;
+    const slot = Math.max(0, order.indexOf(this.me.id)) * T.slotEach;
+    const host = this.hostNow() + (now - this.now());
+    return now + ((slot - (host % cycle)) + cycle) % cycle;
+  }
+
   // 每個人在共同時鐘上輪流有自己的時段，大家同時按也不會撞在同一秒。
   book(key, build, now) {
     const { s } = this;
     const order = s.phase === 'pick' ? this.step().actors : s.players.map((p) => p.id);
     const cycle = order.length * T.slotEach;
-    const slot = Math.max(0, order.indexOf(this.me.id)) * T.slotEach;
-    let at = now + ((slot - (this.hostNow() % cycle)) + cycle) % cycle;
+    let at = this.nextSlot(now, order);
     while (at < this.bookedAt + cycle - T.slotEach / 2) at += cycle;
     this.bookedAt = at;
     this.booked.add(key);
@@ -793,6 +842,7 @@ export class Room {
     this.queue = this.queue.filter((q) => q.at > now);
     due.forEach((q) => q.run());
     if (!this.up) return;
+    if (this.s) this.sendShout(now);
     if (!this.s) this.lookForRoom(now);
     if (this.s && this.isHost() && now >= this.holdUntil && !this.fault) {
       this.hostTick(now);

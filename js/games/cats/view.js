@@ -43,7 +43,7 @@ export function mount(root, api) {
   const nameOf = (id) => (id === v.me ? '你' : player(id).name);
   const itemName = (i) => v.items[i].name;
   const S = createScene(stage, { view: () => v, player, nameOf, itemName });
-  const { world, camera, followMe, put, placeTag, pose, face, plank, lamp, draw, home, openDoor } = S;
+  const { world, camera, followMe, put, placeTag, pose, face, plank, lamp, draw, home, openDoor, bounce } = S;
 
   // ---- 動畫 ----
 
@@ -136,6 +136,7 @@ export function mount(root, api) {
         face(id, 1);
         S.cats[id].box.classList.remove('go', 'hop');
         placeTag(S.cats[id]);
+        bounce(id);
       });
     } else if (step.kind === 'nofish') {
       say(`${nameOf(r.fish[step.i].c)}的魚乾沒人理`);
@@ -215,8 +216,7 @@ export function mount(root, api) {
     if (!sits) { a?.remove(); return; }
     a ??= el('div', 'aim', world);
     const to = resolve(board.base[board.floor], board.order, { [v.me]: choice }).order.indexOf(v.me);
-    a.style.left = `${S.lane.x[to]}px`;
-    a.style.top = `${SY[board.floor + 1]}px`;
+    a.style.transform = `translate(${S.lane.x[to]}px, ${SY[board.floor + 1]}px) translate(-50%, -50%)`;
   }
   big.addEventListener('click', () => { if (api.play(choice)) big.blur(); });
 

@@ -7,6 +7,7 @@ import { CODE_CHARS, MIN_PLAYERS, MAX_PLAYERS, cleanName, cleanCode, isCode } fr
 import { MAX_ITEMS, MIN_ITEMS } from './items.js';
 import { randomHex } from './hash.js';
 import { makeCipher } from './whisper.js';
+import { play as sound, setSound, soundOn } from './sound.js';
 import { secureInt } from './fair.js';
 import { CATS, catImage, preload } from './games/cats/art.js';
 import qrcode from './vendor/qrcode-2.0.4.mjs';
@@ -74,7 +75,7 @@ async function enter(code, name, mode, note) {
   const net = LOCAL ? localNet({ topic, id })
     : supabaseNet({ createClient: window.supabase.createClient, url: SUPABASE_URL, key: SUPABASE_KEY, topic, id });
   room = new Room({
-    code, me: { id, name }, mode, net, games: GAMES, gameId: DEFAULT_GAME, store: storeFor(code, id), cipher, onChange: render, onNotice: notice,
+    code, me: { id, name }, mode, net, games: GAMES, gameId: DEFAULT_GAME, store: storeFor(code, id), cipher, onChange: render, onNotice: notice, onEmote: (id, k) => view?.ui.emote?.(id, k),
   });
   step = 1;
   reached = 1;
@@ -427,7 +428,7 @@ function renderGame(s) {
     unmount();
     const api = {
       play: (m) => room.move(m), talk: (body, done) => room.talk(body, done), wish: (w) => room.wish(w),
-      whisper: (to, w) => room.whisper(to, w), canWhisper: (id) => room.whisperTo(id),
+      whisper: (to, w) => room.whisper(to, w), canWhisper: (id) => room.whisperTo(id), emote: (k) => room.emote(k), sound,
       result: $('result'), home: $('result-home'),
     };
     view = { key: viewKey, ui: GAMES[s.game].mount($('stage'), api) };
@@ -467,9 +468,24 @@ function renderResult(s) {
   $('forfeit').textContent = forfeitText(s);
   const solo = room.result.turns.some((t) => t.thin);
   renderWishes(s);
+  renderAwards(s);
   $('verified').textContent = `這台裝置已驗算。驗算碼 ${digest.slice(0, 6).toUpperCase()}，每個人看到的應該一樣。${
     solo ? '注意：有回合只有 1 台裝置提供亂數，公平性較低。' : ''}`;
   $('again').hidden = !room.isHost();
+}
+
+const prizesOf = (s) => GAMES[s.game].awards?.(room.result.board.events, s.players.map((p) => p.id)) ?? [];
+const namesOf = (s, ids) => s.players.filter((p) => ids.includes(p.id)).map((p) => p.name).join('、');
+function renderAwards(s) {
+  const list = prizesOf(s);
+  $('awards').hidden = list.length === 0;
+  $('copy-awards').hidden = list.length === 0;
+  const key = `${room.code}/${s.round}/${room.result.digest}`;
+  if ($('award-list').dataset.key === key) return;
+  $('award-list').dataset.key = key;
+  $('award-list').replaceChildren(...list.map(({ title, who, text }) => node('li', {},
+    node('div', { className: 'faces' }, ...s.players.filter((p) => who.includes(p.id)).slice(0, 3).map((p) => node('img', { src: catImage(p.cat, title === '最倒楣的貓' ? 'sad' : 'smug'), alt: '' }))),
+    node('strong', { textContent: title }), node('b', { textContent: namesOf(s, who) }), node('span', { textContent: text }))));
 }
 
 // 願望只有賽後公開才看得到；沒公開的人不列。
@@ -497,6 +513,13 @@ function resultText() {
   const lines = resultNames(s).map(({ name, list }) => `${name}（${list.length} 人）：${list.map((p) => p.name).join('、') || '無'}`);
   return [`貓咪回家　房號 ${room.code}　第 ${s.round} 局`, ...lines, forfeitText(s), `驗算碼 ${room.result.digest.slice(0, 6).toUpperCase()}`]
     .filter(Boolean).join('\n');
+}
+
+function awardsText() {
+  const { s } = room;
+  const wishes = s.players.filter((p) => s.wishes[p.id]?.w >= 0).map((p) => `${p.name}想要「${s.items[s.wishes[p.id].w].name}」，${room.result.outcome.prizes[p.id] === s.wishes[p.id].w ? '如願' : '落空'}`);
+  return [resultText(), '', '頒獎', ...prizesOf(s).map(({ title, who, text }) => `${title}：${namesOf(s, who)}（${text}）`),
+    ...(wishes.length ? ['', '當初許的願', ...wishes] : [])].join('\n');
 }
 
 async function copy(text, done) {
@@ -553,6 +576,13 @@ $('begin').addEventListener('click', () => {
 $('sit').addEventListener('click', () => { room.play(room.me.name); render(); });
 $('again').addEventListener('click', () => room.again());
 $('copy-link').addEventListener('click', () => copy(inviteLink(), '已複製邀請連結'));
+$('copy-awards').addEventListener('click', () => copy(awardsText(), '已複製名單與頒獎'));
+function drawSound() {
+  $('sound').setAttribute('aria-pressed', String(soundOn()));
+  $('sound').title = soundOn() ? '關閉音效' : '開啟音效';
+}
+$('sound').addEventListener('click', () => { setSound(!soundOn()); drawSound(); setTimeout(() => sound('meow'), 80); });
+drawSound();
 $('copy-result').addEventListener('click', () => copy(resultText(), '已複製名單'));
 
 setInterval(() => {

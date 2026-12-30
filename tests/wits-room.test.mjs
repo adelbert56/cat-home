@@ -267,21 +267,25 @@ test('丟訊息一成也走得完，不會誤報驗算失敗', () => {
   agree(all);
 });
 
-test('12 人每個階段都同時按下，任一秒收發都低於 100 則', () => {
-  const w = world({ rules });
-  const all = w.party(12, { skew: Array.from({ length: 12 }, (_, i) => (i % 3 - 1) * 70000) });
-  const sent = [];
-  w.tamper = (m) => { sent.push(w.t); return m; };
-  all[0].room.begin();
-  const start = w.t;
-  finish(w, all, bot(w, all));
-  const total = sent.length * 12;
-  let peak = 0;
-  sent.forEach((t, i) => { peak = Math.max(peak, sent.slice(i).filter((x) => x < t + 1000).length * 12); });
-  console.log(`  12 人同時按：最忙 1 秒 ${peak} 則，整場 ${total} 則，${((w.t - start) / 1000).toFixed(0)} 秒`);
-  assert.ok(peak < 100, `${peak}`);
-  agree(all);
-});
+for (const n of [6, 7, 12]) {
+  test(`${n} 人每個階段都同時按下，還一直連按嗆聲，任一秒收發都低於 100 則`, () => {
+    const w = world({ rules });
+    const all = w.party(n, { skew: Array.from({ length: n }, (_, i) => (i % 3 - 1) * 70000) });
+    const sent = [];
+    let shouts = 0;
+    w.tamper = (m) => { sent.push(w.t); if (m.t === 'emote') shouts += 1; return m; };
+    all[0].room.begin();
+    const start = w.t;
+    const step = bot(w, all);
+    finish(w, all, () => { all.forEach((x) => x.room.emote(1)); step(); });
+    let peak = 0;
+    sent.forEach((t, i) => { let k = i; while (k < sent.length && sent[k] < t + 1000) k += 1; peak = Math.max(peak, (k - i) * n); });
+    console.log(`  ${n} 人同時按：最忙 1 秒 ${peak} 則，整場 ${sent.length * n} 則（嗆聲 ${shouts} 次），${((w.t - start) / 1000).toFixed(0)} 秒`);
+    assert.ok(shouts > n * 5, `${shouts}`);
+    assert.ok(peak < 100, `${peak}`);
+    agree(all);
+  });
+}
 
 test('等候室選模式：只有房主能改，再來一局保留', () => {
   const w = world({ rules });
@@ -297,4 +301,31 @@ test('等候室選模式：只有房主能改，再來一局保留', () => {
   all[0].room.again();
   w.run(600);
   assert.deepEqual([all[2].room.s.game, all[2].room.s.wishes], ['other', {}]);
+});
+
+test('嗆聲：2 秒最多 1 次；自己馬上看到，別人稍後看到；太密的偽造訊息不演；觀戰者不能按', () => {
+  const w = world({ rules });
+  const all = w.party(3);
+  const seen = all.map(() => []);
+  all.forEach((x, i) => { x.room.onEmote = (id, k) => seen[i].push([id, k]); });
+  assert.equal(all[1].room.emote(0), false); // 等候室不行
+  all[0].room.begin();
+  at(w, all, bot(w, all), 'act', 0);
+  assert.equal(all[1].room.emote(9), false);
+  assert.equal(all[1].room.emote(2), true);
+  assert.equal(all[1].room.emote(1), false);
+  assert.deepEqual(seen[1], [[ID(1), 2]]);
+  w.run(1500);
+  assert.deepEqual([seen[0], seen[2]], [[[ID(1), 2]], [[ID(1), 2]]]);
+  assert.equal(all[1].room.emote(1), false);
+  w.run(700);
+  assert.equal(all[1].room.emote(1), true);
+  w.run(4000);
+  const before = seen[0].length;
+  for (let i = 0; i < 20; i += 1) all[0].room.receive({ t: 'emote', round: 1, k: 0, from: ID(2) });
+  all[0].room.receive({ t: 'emote', round: 1, k: 0, from: ID(9) });
+  assert.equal(seen[0].length, before + 1);
+  const late = w.add(8, 'watch', { name: '觀眾' });
+  w.run(3000);
+  assert.equal(late.room.emote(0), false);
 });

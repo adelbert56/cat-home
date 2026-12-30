@@ -98,20 +98,20 @@ async function layout(p, name) {
     const inside = (r, l, t, rr, b) => r.left >= l - 1 && r.top >= t - 1 && r.right <= rr + 1 && r.bottom <= b + 1;
     const mine = document.querySelector('.cat.me .tag');
     if (mine && !inside(box(mine), stage.left, stage.top, stage.right, stage.bottom)) out.push('自己的名牌超出畫面');
-    for (const t of document.querySelectorAll('.tag')) {
+    for (const t of document.querySelectorAll('.tag:not(.off)')) {
       const r = box(t);
       if (r.left < edge[0] - 1 || r.right > edge[1] + 1 || r.top < box(world).top - 1) out.push(`名牌被切：${t.textContent}`);
     }
     for (const b of document.querySelectorAll('.acts:not([hidden]) button, .asks button, .big:not([hidden])')) {
       if (box(b).bottom > innerHeight || box(b).height < 44) out.push(`按鈕看不到或太小：${b.textContent}`);
     }
-    const signs = [...document.querySelectorAll('.sign')];
+    const signs = [...document.querySelectorAll('.sign:not(.off)')];
     signs.forEach((x, i) => {
       const a = box(x);
       if (x.scrollWidth > x.clientWidth + 1) out.push(`招牌放不下：${x.textContent}`);
       if (a.left < edge[0] - 1 || a.right > edge[1] + 1) out.push(`招牌被切：${x.textContent}`);
       signs.slice(i + 1).forEach((y) => { const b = box(y); if (a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top && b.bottom > a.top) out.push(`招牌重疊：${x.textContent}、${y.textContent}`); });
-      document.querySelectorAll('.tag').forEach((t) => { const b = box(t); if (a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1) out.push(`招牌蓋到名牌：${x.textContent}、${t.textContent}`); });
+      document.querySelectorAll('.tag:not(.off)').forEach((t) => { const b = box(t); if (a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1) out.push(`招牌蓋到名牌：${x.textContent}、${t.textContent}`); });
     });
     for (const x of document.querySelectorAll('.wits .strip:not([hidden]) li, .asks button, .claim')) {
       const r = box(x);
@@ -202,6 +202,56 @@ const auto = (p, seed, pace = [300, 1200]) => p.evaluate(([n, [lo, hi]]) => {
     if (on.length && (rnd(4) || !big)) on[rnd(on.length)].click(); else big?.click();
   }, 150);
 }, [seed, pace]);
+// 整場每 0.3 秒量一次場景裡的文字框：重疊、超出、放不下、蓋到貓臉，以及自己的貓在不在畫面內。
+// 正在移動時不量；連續兩次都有問題才算。
+const inspect = (p) => p.evaluate(() => {
+  let last = new Set();
+  window.flaws = {};
+  window.looked = 0;
+  clearInterval(window.inspector);
+  window.inspector = setInterval(() => {
+    const root = document.querySelector('.wits');
+    const stage = root?.querySelector('.stage');
+    if (!stage || root.dataset.phase === 'done' || document.hidden) return;
+    const moving = stage.getAnimations({ subtree: true }).some((a) => a.playState === 'running' && !a.effect.target.matches('.b, .leaf, .door, .peek, .peek img, .plank, .aim'));
+    if (moving) { last = new Set(); return; }
+    window.looked += 1;
+    const S = stage.getBoundingClientRect();
+    const box = (e) => e.getBoundingClientRect();
+    const ring = stage.querySelector('.arena:not([hidden])');
+    const texts = [...stage.querySelectorAll(ring ? '.arena strong, .arena b, .arena .result' : '.tag, .claim, .stamp, .sign')]
+      .filter((e) => getComputedStyle(e).opacity > 0.5).map((e) => ({ e, r: box(e), t: `${e.className.split(' ')[0] || e.tagName}「${e.textContent}」` }));
+    const now = new Set();
+    const hit = (a, b, slack) => a.right > b.left + slack && b.right > a.left + slack && a.bottom > b.top + slack && b.bottom > a.top + slack;
+    texts.forEach(({ e, r, t }, i) => {
+      if (r.left < S.left - 2 || r.right > S.right + 2 || r.top < S.top - 2 || r.bottom > S.bottom + 2) { now.add(`超出畫面 ${t}`); }
+      if (e.scrollWidth > e.clientWidth + 2) now.add(`放不下 ${t}`);
+      texts.slice(i + 1).forEach((o) => { if (hit(r, o.r, 2)) now.add(`重疊 ${t} ${o.t}`); });
+      if (e.matches('.claim, .stamp, .tag, .sign')) {
+        stage.querySelectorAll('.cat .b img').forEach((img) => {
+          const c = box(img);
+          const face = img.src.includes('climb') ? { left: c.left + 4, right: c.right - 4, top: c.top + c.height * 0.6, bottom: c.bottom } : null;
+          if (face && hit(r, face, 4)) now.add(`蓋到臉 ${t}`);
+        });
+      }
+    });
+    const inside = (e) => { const r = box(e); const x = (r.left + r.right) / 2; const y = (r.top + r.bottom) / 2; return x > S.left && x < S.right && y > S.top && y < S.bottom; };
+    if (ring) {
+      const [a, b] = ring.querySelectorAll('.fighter img');
+      if (!inside(a) || !inside(b) || box(a).height < S.height * 0.25) now.add('對決的貓太小或不在畫面內');
+    } else {
+      const me = stage.querySelector('.cat.me .b img');
+      if (me && !/扇門/.test(root.querySelector('.msg strong').textContent) && root.dataset.act !== 'gala' && !me.closest('.cat').style.transform.includes(', -') && !inside(me)) now.add('自己的貓不在畫面內');
+    }
+    now.forEach((x) => { if (last.has(x)) window.flaws[`${root.dataset.stage}/${root.dataset.phase} ${x}`] = 1; });
+    last = now;
+  }, 300);
+});
+const flaws = async (pages) => {
+  const all = await Promise.all(pages.map((p) => p.evaluate(() => [window.looked, Object.keys(window.flaws ?? {})])));
+  console.log(`  文字框檢查 ${all.reduce((n, [k]) => n + k, 0)} 次，問題 ${all.reduce((n, [, f]) => n + f.length, 0)} 種`);
+  assert.deepEqual(all.flatMap(([, f], i) => f.map((x) => `裝置 ${i}（${pages[i].viewportSize().width}）${x}`)), []);
+};
 const seat = async (c, n, items, sizes = SIZES, mode = 'wits') => {
   const host = await open(c, NAMES[0], { viewport: sizes[0], items, mode });
   const pages = [host];
@@ -225,6 +275,7 @@ const moment = ({ at, has, min = 1, text = '' }) => {
 const wits = (n, items, pace) => async (c) => {
   const pages = await seat(c, n, items);
   const cams = pages.slice(0, 2);
+  await Promise.all(pages.map(inspect));
   const label = (i) => `鬥智${n}人-${SIZES[i].width}`;
   const startedAt = Math.floor(Date.now() / 1000) + 1;
   await pages[0].click('#begin');
@@ -251,7 +302,8 @@ const wits = (n, items, pace) => async (c) => {
     watch(p, i, '5出招', { at: 'act/pick', has: '.strip:not([hidden])' }, 0, true),
     watch(p, i, '6印章', { has: '.stamp.lie' }, 250),
     watch(p, i, '7對決', { at: 'duel/pick' }),
-    watch(p, i, '8對決結果', { has: '.fist' }, 1000),
+    watch(p, i, '8對決結果', { has: '.fighter.win' }, 100),
+    watch(p, i, '8對決觀戰', { has: '.watching .fighter.win' }, 100),
     watch(p, i, '9假橋', { text: '假橋' }, 700),
   ]);
   await Promise.all(pages.map(doneCode));
@@ -260,6 +312,7 @@ const wits = (n, items, pace) => async (c) => {
   const got = await Promise.all(jobs);
   console.log(`  拍到的時刻：${got.filter(Boolean).length}/${got.length}`);
   assert.deepEqual(bad, []);
+  await flaws(pages);
   const r = await agree(pages);
   const want = items.map((name, i) => [name, Math.floor(n / items.length) + (i < n % items.length ? 1 : 0)]).filter(([, k]) => k);
   assert.deepEqual(r.lists.map(([name, x]) => [name, x.length]), want);
@@ -321,8 +374,18 @@ const witsCases = {
     await Promise.all(pages.map((p) => p.click('.panel .big')));
     await watcher.waitForFunction(() => document.querySelectorAll('.stamp.lie').length === 1 && document.querySelectorAll('.stamp.ok').length === 1, null, { timeout: 15000, polling: 40 });
     await Promise.all([shot(host, '鬥智印章-360'), shot(b, '鬥智印章-1440'), shot(watcher, '鬥智觀戰-360-印章')]);
+    await Promise.all([...pages, watcher].map(inspect));
     await Promise.all(pages.map((p, i) => auto(p, i + 5)));
+    // 嗆聲：別人看得到，2 秒內不能再按；音效預設關閉，開了會記住
+    await host.locator('.emotes button', { hasText: '挑釁' }).click();
+    assert.equal(await host.locator('.emotes button:enabled').count(), 0);
+    await b.waitForFunction(() => document.querySelector('.emo')?.textContent === '來啊', null, { timeout: 4000, polling: 50 });
+    assert.equal(await watcher.locator('.emotes').isVisible(), false);
+    assert.equal(await host.getAttribute('#sound', 'aria-pressed'), 'false');
+    await host.click('#sound');
+    assert.equal(await host.evaluate(() => localStorage.getItem('ladderdraw:sound')), 'on');
     await Promise.all([...pages, watcher].map(doneCode));
+    await flaws([...pages, watcher]);
     await agree([...pages, watcher]);
     await host.waitForFunction(() => document.querySelectorAll('#wish-list li').length === 3, null, { timeout: 10000 });
     await host.click('#again');

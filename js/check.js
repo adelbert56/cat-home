@@ -68,6 +68,7 @@ const BODY = {
   commit: (m) => isInt(m.round, 1, 1e6) && isInt(m.turn, 0, MAX_TURNS) && isHash(m.commit) && typeof m.placed === 'boolean',
   talk: (m) => isInt(m.round, 1, 1e6) && isInt(m.turn, 0, MAX_TURNS) && isTalk(m),
   wish: (m) => isInt(m.round, 1, 1e6) && isWish(m),
+  emote: (m) => isInt(m.round, 1, 1e6) && isInt(m.k, 0, 3),
   ack: (m) => isInt(m.round, 1, 1e6) && isHash(m.lock),
   reveal: (m) => isId(m.id) && isInt(m.round, 1, 1e6) && isInt(m.turn, 0, MAX_TURNS) && isHash(m.seal) && isReveal(m),
 };
