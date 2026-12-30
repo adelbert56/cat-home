@@ -6,6 +6,7 @@ import { GAMES, DEFAULT_GAME } from './games/index.js';
 import { CODE_CHARS, MIN_PLAYERS, MAX_PLAYERS, cleanName, cleanCode, isCode } from './check.js';
 import { randomHex } from './hash.js';
 import { secureInt } from './fair.js';
+import { CATS, catImage, preload } from './games/cats/art.js';
 import qrcode from './vendor/qrcode-2.0.4.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -113,6 +114,7 @@ function notice(what) {
 
 function show(id) {
   for (const s of ['home', 'wait', 'lobby', 'game']) $(s).hidden = s !== id;
+  document.body.classList.toggle('playing', id === 'game');
 }
 
 function showWait(text, stuck = false) {
@@ -155,6 +157,7 @@ const FAULTS = {
   'reveal-hidden': '有人已經公開亂數，結果卻沒有算進去。',
   'my-commit': '你送出的內容被換掉了。',
   'bad-reveal': '有人公開的內容和先前的承諾不同。',
+  'bad-key': '有人換掉了開局時承諾的亂數。',
   digest: '房主公布的結果和這台裝置算的不同。',
 };
 
@@ -188,16 +191,23 @@ function renderLobby(s) {
   if ($('big-code').textContent !== room.code) drawQr();
   $('big-code').textContent = room.code;
   $('count').textContent = `${n} 人`;
+  preload(s.players.map((p) => p.cat));
   $('people').replaceChildren(...s.players.map((p) => {
     const li = document.createElement('li');
     const away = p.id !== room.me.id && !room.online.has(p.id);
-    li.className = away ? 'away' : '';
-    li.textContent = p.name;
+    li.className = `${away ? 'away' : ''} ${p.id === room.me.id ? 'me' : ''}`;
+    const img = document.createElement('img');
+    img.src = catImage(p.cat, 'cheer');
+    img.alt = CATS[p.cat][1];
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = p.name;
     const small = document.createElement('small');
     small.textContent = [p.id === room.me.id && '你', p.id === s.host && '房主', away && '斷線中'].filter(Boolean).join('、');
-    li.append(small);
+    li.append(img, who, small);
     return li;
   }));
+  renderWardrobe(s);
   $('q0').textContent = `${s.quota[0]} 人`;
   $('q1').textContent = `${s.quota[1]} 人`;
   $('steps').hidden = !host;
@@ -211,6 +221,28 @@ function renderLobby(s) {
   $('lobby-note').textContent = host
     ? (n < MIN_PLAYERS ? `至少要 ${MIN_PLAYERS} 個人才能開始。` : '開始後就不能再加入，只能觀看。')
     : `等房主「${hostName}」按開始。`;
+}
+
+function renderWardrobe(s) {
+  const mine = s.players.find((p) => p.id === room.me.id)?.cat;
+  $('wardrobe').hidden = mine === undefined;
+  if (!$('cats-pick').children.length) {
+    $('cats-pick').append(...CATS.map(([, name], i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const img = document.createElement('img');
+      img.src = catImage(i, 'cheer');
+      img.alt = name;
+      b.append(img);
+      b.addEventListener('click', () => room.pickCat(i));
+      return b;
+    }));
+  }
+  [...$('cats-pick').children].forEach((b, i) => {
+    b.classList.toggle('on', i === mine);
+    b.setAttribute('aria-pressed', String(i === mine));
+    b.disabled = i === mine || s.players.some((p) => p.cat === i);
+  });
 }
 
 function drawQr() {
@@ -247,33 +279,28 @@ function unmount() {
 function renderGame(s) {
   show('game');
   if (!room.result) return;
+  preload(s.players.map((p) => p.cat));
   const viewKey = `${room.code}/${s.round}/${s.game}`;
   if (view?.key !== viewKey) {
     unmount();
-    view = { key: viewKey, ui: GAMES[s.game].mount($('stage'), { play: (m) => room.move(m) }) };
+    const api = { play: (m) => room.move(m), result: $('result'), home: $('result-home') };
+    view = { key: viewKey, ui: GAMES[s.game].mount($('stage'), api) };
   }
   const { phase } = s;
-  // 展示與開獎階段，回合數已經加一，所以顯示時要扣回來。
-  const no = phase === 'show' || phase === 'done' ? s.log.length : s.log.length + 1;
-  const mine = phase === 'pick' ? room.mine() : null;
-  view.ui.update({
-    phase, turn: no - 1, turns: s.turns, board: room.result.board, players: s.players, me: room.me.id,
-    placed: s.placed, myMove: mine?.move ?? null, canPlay: room.canPlay(), at: s.at, now: () => room.hostNow(),
-  });
-  const waiting = phase === 'reveal' ? s.players.filter((p) => s.contributors.includes(p.id) && !s.reveals[p.id]).map((p) => p.name) : [];
-  const slow = phase === 'reveal' && room.hostNow() - s.at > 2500 && waiting.length > 0;
-  $('step').textContent = { pick: `第 ${no} 回合，共 ${s.turns} 回合`, seal: '鎖定中', reveal: '準備揭曉', show: `第 ${no} 回合揭曉`, done: '結果出爐' }[phase];
-  $('step-note').textContent = {
-    pick: room.isPlayer() ? `已出招 ${s.placed.length} 人，共 ${s.players.length} 人。` : `你正在觀看。已出招 ${s.placed.length} 人。`,
-    seal: '大家的選擇都鎖定了。',
-    reveal: slow ? `等 ${waiting.join('、')} 公開。` : '正在公開大家的選擇。',
-    show: '',
-    done: `第 ${s.round} 局`,
-  }[phase];
   const final = phase === 'done' && !room.fault;
   $('result').hidden = !final;
   if (final) renderResult(s);
-  tickClock();
+  // 驗算失敗就停在原地，不演出也不顯示獎項
+  if (room.fault) return;
+  const mine = phase === 'pick' ? room.mine() : null;
+  const slow = phase === 'reveal' && room.hostNow() - s.at > 3500;
+  view.ui.update({
+    phase, round: s.round, turn: s.log.length, board: room.result.board, players: s.players, me: room.me.id,
+    placed: s.placed, myMove: mine?.move ?? null, done: mine?.done ?? false, canPlay: room.canPlay(),
+    at: s.at, until: s.until, now: () => room.hostNow(), outcome: room.result.outcome,
+    missing: room.result.turns.at(-1)?.missing ?? [],
+    waiting: slow ? s.players.filter((p) => s.contributors.includes(p.id) && !s.reveals[p.id]).map((p) => p.name) : [],
+  });
 }
 
 function resultNames(s) {
@@ -304,13 +331,13 @@ function forfeitText(s) {
   if (!forfeits.length) return '';
   const who = s.players.filter((p) => forfeits.includes(p.id)).map((p) => p.name).join('、');
   const left = open.map((n, k) => (n ? `${SLOTS[k]} 空出 ${n} 人` : '')).filter(Boolean).join('、');
-  return `${who} 鎖定後沒有公開亂數，視同棄權。${left}。`;
+  return `${who} 在決定獎項時沒有公開亂數，視同棄權。${left}。`;
 }
 
 function resultText() {
   const { s } = room;
   const lines = resultNames(s).map((list, k) => `${SLOTS[k]}（${list.length} 人）：${list.map((p) => p.name).join('、') || '無'}`);
-  return [`轉彎列車　房號 ${room.code}　第 ${s.round} 局`, ...lines, forfeitText(s), `驗算碼 ${room.result.digest.slice(0, 6).toUpperCase()}`]
+  return [`貓咪回家　房號 ${room.code}　第 ${s.round} 局`, ...lines, forfeitText(s), `驗算碼 ${room.result.digest.slice(0, 6).toUpperCase()}`]
     .filter(Boolean).join('\n');
 }
 
@@ -322,13 +349,6 @@ async function copy(text, done) {
     // 有些 App 內建瀏覽器不給複製權限，改成讓使用者自己長按選取。
     window.prompt('這個瀏覽器不能自動複製，請手動複製：', text);
   }
-}
-
-function tickClock() {
-  const s = room?.s;
-  if (!s || $('game').hidden) return;
-  const text = s.phase === 'pick' ? String(Math.max(0, Math.ceil((s.until - room.hostNow()) / 1000))) : '';
-  if ($('clock').textContent !== text) $('clock').textContent = text;
 }
 
 // ---- 事件 ----
@@ -357,7 +377,7 @@ $('wait-retry').addEventListener('click', () => location.reload());
 $('wait-back').addEventListener('click', () => { quit(); setUrl(null); showHome(''); });
 $('leave').addEventListener('click', () => {
   if (room.s?.phase !== 'lobby' && room.s?.phase !== 'done' && room.isPlayer()
-    && !window.confirm('這一局還沒結束，確定要離開嗎？系統會替你代選。')) return;
+    && !window.confirm('這一局還沒結束，確定要離開嗎？你的貓會繼續走，但不會再出招。')) return;
   room.leave();
   quit();
   setUrl(null);
@@ -373,7 +393,6 @@ $('copy-result').addEventListener('click', () => copy(resultText(), '已複製�
 
 setInterval(() => {
   room?.tick();
-  tickClock();
 }, 200);
 // 逾時後要更新按鈕狀態與等待名單，就算沒有新訊息也要重畫。
 setInterval(() => { if (room?.s && ['pick', 'reveal'].includes(room.s.phase)) render(); }, 1000);

@@ -46,15 +46,15 @@ test('揭曉前，網路上只看得到「已出招」，看不到內容', () =>
   assert.equal(a.room.result.turns[0].moves[b.id].n, 4);
 });
 
-test('同一回合可以改招，以最後一次為準', () => {
+test('出招後不能反悔；不合法的招式不收', () => {
   const w = world({ turns: 1 });
   const all = w.party(3);
   all[0].room.begin();
   w.run(1000);
-  all[1].room.move({ n: 2 });
-  w.run(300);
-  all[1].room.move({ n: 5 });
   assert.equal(all[1].room.move({ n: 9 }), false);
+  assert.equal(all[1].room.move({ n: 5 }), true);
+  w.run(300);
+  assert.equal(all[1].room.move({ n: 2 }), false);
   w.done();
   assert.equal(all[0].room.result.turns[0].moves[ID(1)].n, 5);
   same(all);

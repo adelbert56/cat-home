@@ -6,21 +6,25 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://fcuejsphwvqpdmhtchio.supabase.co wss://fcuejsphwvqpdmhtchio.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0a1022">
-<title>轉彎列車</title>
+<meta name="theme-color" content="#14213f">
+<title>貓咪回家</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/cats.css">
 <script defer src="js/vendor/supabase-2.121.0.js"></script>
 <script type="module" src="js/main.js"></script>
 </head>
 <body>
 <header class="top">
-  <h1>轉彎列車</h1>
+  <h1>貓咪回家</h1>
   <p id="top-code" class="top-code" hidden>房號 <strong></strong></p>
+  <button id="leave" class="plain" type="button" hidden>離開</button>
 </header>
 <p id="banner" class="banner" role="status" hidden></p>
 <main>
   <section id="home" hidden>
+    <div class="roof" aria-hidden="true"><img src="assets/cats/tuxedo-climb.webp" alt=""><img src="assets/cats/orange-climb.webp" alt=""><img src="assets/cats/stripe-climb.webp" alt=""></div>
+    <p class="intro">每人一隻貓，5 層樓偷偷搭橋、拆橋、丟魚乾，走到哪扇門就抽到哪個時段。</p>
     <form id="form" novalidate>
       <label for="name">你的暱稱</label>
       <input id="name" name="name" autocomplete="nickname" maxlength="32" placeholder="最多 8 個字" aria-describedby="error">
@@ -60,6 +64,10 @@
       <div class="card">
         <h2>已經到的人 <span id="count" class="count"></span></h2>
         <ul id="people" class="people"></ul>
+        <div id="wardrobe">
+          <h2>換一隻貓</h2>
+          <div id="cats-pick" class="cats-pick"></div>
+        </div>
         <h2>兩個時段的名額</h2>
         <div class="quota">
           <div><span class="slot">2/4-7</span><strong id="q0"></strong></div>
@@ -77,28 +85,22 @@
   </section>
 
   <section id="game" hidden>
-    <div class="status">
-      <div>
-        <h2 id="step" role="status"></h2>
-        <p id="step-note" class="note"></p>
-      </div>
-      <p id="clock" class="clock" role="timer" aria-label="剩餘秒數"></p>
-    </div>
-    <div id="stage" class="card"></div>
-    <div id="result" hidden>
-      <div class="lists">
-        <div class="card"><h3>2/4-7</h3><ul id="r0"></ul></div>
-        <div class="card"><h3>2/8-10</h3><ul id="r1"></ul></div>
-      </div>
-      <p id="forfeit" class="note" hidden></p>
-      <p id="verified" class="note"></p>
-      <div class="row">
-        <button id="copy-result" type="button">複製名單</button>
-        <button id="again" class="primary" type="button">再來一局</button>
+    <div id="stage"></div>
+    <div id="result-home" hidden>
+      <div id="result" hidden>
+        <div class="lists">
+          <section><h2>2/4-7</h2><ul id="r0"></ul></section>
+          <section class="b"><h2>2/8-10</h2><ul id="r1"></ul></section>
+        </div>
+        <p id="forfeit" class="note" hidden></p>
+        <div class="row">
+          <button id="copy-result" type="button">複製名單</button>
+          <button id="again" class="primary" type="button">再來一局</button>
+        </div>
+        <p id="verified" class="note"></p>
       </div>
     </div>
   </section>
-  <button id="leave" class="plain" type="button" hidden>離開房間</button>
 </main>
 <p id="toast" class="toast" role="status"></p>
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>

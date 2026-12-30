@@ -3,8 +3,9 @@ export const MAX_PLAYERS = 12;
 export const MIN_PLAYERS = 2;
 export const NAME_MAX = 8;
 export const MAX_TURNS = 10;
+export const CATS = 12;
 export const CODE_CHARS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-const MOVE_MAX = 200;
+const MOVE_MAX = 400;
 
 const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const isId = (x) => typeof x === 'string' && /^[0-9a-f]{16}$/.test(x);
@@ -41,7 +42,8 @@ export function isState(s) {
   if (!isObj(s) || s.v !== 1 || !isCode(s.room) || !isId(s.host) || !PHASES.includes(s.phase)) return false;
   if (!isInt(s.epoch, 1, 1e6) || !isInt(s.rev, 1, 1e9) || !isInt(s.round, 1, 1e6)) return false;
   if (!Array.isArray(s.players) || s.players.length < 1 || s.players.length > MAX_PLAYERS) return false;
-  if (!s.players.every((p) => isObj(p) && isId(p.id) && isName(p.name))) return false;
+  if (!s.players.every((p) => isObj(p) && isId(p.id) && isName(p.name) && isInt(p.cat, 0, CATS - 1))) return false;
+  if (new Set(s.players.map((p) => p.cat)).size !== s.players.length) return false;
   if (new Set(s.players.map((p) => p.id)).size !== s.players.length) return false;
   if (new Set(s.players.map((p) => nameKey(p.name))).size !== s.players.length) return false;
   if (!Array.isArray(s.quota) || s.quota.length !== 2 || !s.quota.every((q) => isInt(q, 0, MAX_PLAYERS))) return false;
@@ -62,6 +64,7 @@ const BODY = {
   join: (m) => isName(m.name),
   no: (m) => isId(m.to) && ['name', 'full', 'started'].includes(m.why),
   leave: () => true,
+  cat: (m) => isInt(m.cat, 0, CATS - 1),
   commit: (m) => isInt(m.round, 1, 1e6) && isInt(m.turn, 0, MAX_TURNS) && isHash(m.commit) && typeof m.placed === 'boolean',
   ack: (m) => isInt(m.round, 1, 1e6) && isHash(m.lock),
   reveal: (m) => isId(m.id) && isInt(m.round, 1, 1e6) && isInt(m.turn, 0, MAX_TURNS) && isHash(m.seal) && isReveal(m),

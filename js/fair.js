@@ -62,6 +62,21 @@ export function sealHash(lock, contributors) {
   return hashText(canonical([`${TAG}/seal`, lock, contributors]));
 }
 
+// 開局就先送出的雜湊：之後決定獎項的那幾回合，只能公開當初承諾的亂數。
+export function keyHash({ room, round, turn, id, seed }) {
+  return hashText(canonical([`${TAG}/key`, room, round, turn, id, seed]));
+}
+
+export const keyTurns = (game, turns) => game.keyTurns?.(turns) ?? Array.from({ length: turns }, (_, i) => i);
+
+// 有開局回合的玩法：檢查這個人公開的亂數是不是開局承諾的那一份。開局時不在線的人沒有承諾可比，照一般回合處理。
+export function keyOk(s, game, turn, id, seed) {
+  if (!game.opening || turn === 0) return true;
+  const index = keyTurns(game, s.turns).indexOf(turn);
+  const promised = s.log[0]?.reveals[id]?.move?.keys;
+  return index === -1 || !promised || promised[index] === keyHash({ room: s.room, round: s.round, turn, id, seed });
+}
+
 function nextChain(seal, reveals, missing) {
   const seeds = Object.keys(reveals).sort().map((id) => [id, reveals[id].seed]);
   return hashText(canonical([`${TAG}/mix`, seal, seeds, [...missing].sort()]));
@@ -83,6 +98,7 @@ export function replay(s, game) {
   let chain = startChain(s);
   let board = game.init({ players: ids, quota: s.quota, turns: s.turns });
   const withheld = new Set();
+  const deciding = keyTurns(game, s.turns);
   const turns = [];
   s.log.forEach((entry, turn) => {
     const { commits, contributors, reveals, missing } = entry;
@@ -96,8 +112,9 @@ export function replay(s, game) {
     for (const [id, r] of Object.entries(reveals)) {
       const c = commitOf({ room: s.room, round: s.round, turn, id, seed: r.seed, move: r.move });
       if (c !== commits[id]) throw new FairError('bad-reveal', id);
+      if (!keyOk(s, game, turn, id, r.seed)) throw new FairError('bad-key', id);
     }
-    missing.forEach((id) => withheld.add(id));
+    if (deciding.includes(turn)) missing.forEach((id) => withheld.add(id));
     chain = nextChain(seal, reveals, missing);
     const rng = makeRng(`${chain}|turn`);
     const moves = {};
@@ -111,7 +128,7 @@ export function replay(s, game) {
       }
     }
     board = game.apply(board, { turn, moves, rng });
-    turns.push({ moves, auto, seal });
+    turns.push({ moves, auto, seal, missing });
   });
   const out = { chain, board, turns, outcome: null };
   if (s.log.length === s.turns) out.outcome = finish(s, game, board, chain, ids, withheld);
@@ -120,19 +137,19 @@ export function replay(s, game) {
 }
 
 function finish(s, game, board, chain, ids, withheld) {
-  const dealt = game.finish(board, { rng: makeRng(`${chain}|finish`), quota: s.quota, players: ids });
+  const { dealt, ...extra } = game.finish(board, { rng: makeRng(`${chain}|finish`), quota: s.quota, players: ids });
   const count = [0, 0];
   for (const id of ids) {
     if (dealt[id] !== 0 && dealt[id] !== 1) throw new FairError('quota');
     count[dealt[id]] += 1;
   }
   if (count[0] !== s.quota[0] || count[1] !== s.quota[1]) throw new FairError('quota');
-  // 鎖定後不公開亂數的人視同棄權：不分配時段，名額空出來公告，避免靠不公開替自己換結果。
+  // 決定獎項的回合，鎖定後不公開亂數的人視同棄權：不分配時段，名額空出來公告，避免靠不公開替自己換結果。
   const prizes = {};
   const open = [0, 0];
   for (const id of ids) {
     if (withheld.has(id)) open[dealt[id]] += 1;
     else prizes[id] = dealt[id];
   }
-  return { prizes, forfeits: ids.filter((id) => withheld.has(id)), open };
+  return { ...extra, prizes, forfeits: ids.filter((id) => withheld.has(id)), open };
 }

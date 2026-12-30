@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeRng, secureInt, replay, commitOf, startChain, lockHash, sealHash } from '../js/fair.js';
 import { randomHex } from '../js/hash.js';
-import { placeholder } from '../js/games/placeholder.js';
+import { placeholder } from './placeholder.mjs';
 import { ID } from './sim.mjs';
 
 // 手工組一場合法的紀錄；chain 由已完成的部分重播取得。
@@ -110,7 +110,7 @@ test('不合法或沒出的招式由系統代選，且每台裝置選的一樣',
 });
 
 test('遊戲模組發錯名額會被擋下', () => {
-  const bad = { ...placeholder, finish: (b, { players }) => Object.fromEntries(players.map((p) => [p, 0])) };
+  const bad = { ...placeholder, finish: (b, { players }) => ({ dealt: Object.fromEntries(players.map((p) => [p, 0])) }) };
   assert.throws(() => replay(played({}), bad), /quota/);
 });
 

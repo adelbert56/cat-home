@@ -14,8 +14,10 @@ const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const site = await serve(0);
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome' });
-const PHONE = { width: 360, height: 740 };
-const DESK = { width: 1920, height: 1080 };
+const PHONE = { width: 360, height: 800 };
+const TABLET = { width: 768, height: 1024 };
+const DESK = { width: 1440, height: 900 };
+const SIZES = [PHONE, DESK, TABLET];
 
 async function device(ctxs, { viewport = PHONE, url = site.url } = {}) {
   const ctx = await browser.newContext({ viewport, locale: 'zh-TW' });
@@ -29,11 +31,10 @@ async function device(ctxs, { viewport = PHONE, url = site.url } = {}) {
   await page.goto(url);
   return page;
 }
-const step = (page) => page.locator('#step');
 const shot = async (page, name) => {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert.ok(over <= 0, `${name} 水平溢出 ${over}px`);
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: page.full ?? false });
 };
 const visible = (loc, timeout = 15000) => loc.waitFor({ state: 'visible', timeout });
 const count = (page, n) => page.waitForFunction((x) => !document.getElementById('lobby').hidden && document.getElementById('count').textContent === `${x} 人`, n, { timeout: 30000 });
@@ -53,7 +54,7 @@ async function join(ctxs, code, name, opt = {}) {
   return p;
 }
 const outcome = async (p) => {
-  await visible(p.locator('#result'), 90000);
+  await visible(p.locator('#result'), 60000);
   return p.evaluate(() => ({
     a: [...document.querySelectorAll('#r0 li')].map((x) => x.textContent.replace('（你）', '')),
     b: [...document.querySelectorAll('#r1 li')].map((x) => x.textContent.replace('（你）', '')),
@@ -69,24 +70,105 @@ const agree = async (pages) => {
   return all[0];
 };
 
-// 等到指定回合可以出招時大家都出招，省下等逾時的時間；逾時代選由單元測試負責。
-const playTurn = (pages, no) => Promise.all(pages.map(async (p, i) => {
-  await p.waitForFunction((n) => document.getElementById('step').textContent.startsWith(`第 ${n} 回合，`), no, { timeout: 40000 });
-  await p.waitForTimeout(i * 350);
-  await p.click(`.choices button:nth-child(${(i % 5) + 1})`);
-}));
+const atFloor = (p, floor) => p.waitForFunction((f) => document.getElementById('stage').dataset.phase === 'pick'
+  && document.querySelector('.msg strong').textContent.startsWith(`第 ${f} 層`), floor, { timeout: 60000 });
+const inPhase = (p, phase) => p.waitForFunction((x) => document.getElementById('stage').dataset.phase === x, phase, { timeout: 40000 });
+
+// 版面檢查：自己的名牌完整在畫面內、沒有名牌被大樓邊緣切掉、按鈕不用捲動就看得到
+async function layout(p, name) {
+  await p.waitForTimeout(700); // 等鏡頭停下來
+  const bad = await p.evaluate(() => {
+    const out = [];
+    const box = (e) => e.getBoundingClientRect();
+    const stage = box(document.querySelector('.stage'));
+    const world = document.querySelector('.world');
+    const s = box(world).width / 2048;
+    const [, right, , left] = world.style.clipPath.match(/inset\((\S+) (\S+) (\S+) (\S+)/).map(parseFloat);
+    const edge = [box(world).left + left * s, box(world).right - right * s];
+    const inside = (r, l, t, rr, b) => r.left >= l - 1 && r.top >= t - 1 && r.right <= rr + 1 && r.bottom <= b + 1;
+    const mine = document.querySelector('.cat.me .tag');
+    if (mine && !inside(box(mine), stage.left, stage.top, stage.right, stage.bottom)) out.push('自己的名牌超出畫面');
+    for (const t of document.querySelectorAll('.tag')) {
+      const r = box(t);
+      if (r.left < edge[0] - 1 || r.right > edge[1] + 1 || r.top < box(world).top - 1) out.push(`名牌被切：${t.textContent}`);
+    }
+    for (const b of document.querySelectorAll('.acts:not([hidden]) button, .big:not([hidden])')) {
+      if (box(b).bottom > innerHeight || box(b).height < 44) out.push(`按鈕看不到或太小：${b.textContent}`);
+    }
+    if (document.documentElement.scrollWidth > innerWidth) out.push('水平捲動');
+    return out;
+  });
+  assert.deepEqual(bad, [], name);
+}
+
+// 出一招（或選不出招）。seed 讓每台裝置做不同的事
+async function act(p, seed) {
+  const open = p.locator('.acts button:enabled');
+  const n = await open.count();
+  const k = seed % (n + 1);
+  if (k < n) await open.nth(k).click();
+  await p.click('.big');
+}
+async function playFloors(pages, from = 1, hook = null) {
+  for (let f = from; f <= 5; f += 1) {
+    await Promise.all(pages.map((p) => atFloor(p, f)));
+    if (hook) await hook(f, 'pick');
+    await Promise.all(pages.map(async (p, i) => { await p.waitForTimeout(i * 250); await act(p, i * 3 + f); }));
+    if (hook) await hook(f, 'show');
+  }
+}
+
+// 指定人數玩完整場，並在三種寬度檢查版面與截圖
+const full = (n) => async (c) => {
+  const label = (i) => `${n}人-${SIZES[i].width}`;
+  const names = ['阿凱', '小安', '名字很長的八個字', '米米', 'Alexande', '小雨', '阿哲'];
+  const host = await open(c, names[0], { viewport: SIZES[0] });
+  const pages = [host];
+  for (let i = 1; i < n; i += 1) pages.push(await join(c, host.code, names[i] ?? `旅客${i + 1}`, { viewport: SIZES[i % 3] }));
+  await Promise.all(pages.map((p) => count(p, n)));
+  const cams = pages.slice(0, 3);
+  await Promise.all(cams.map(async (p, i) => { p.full = true; await p.waitForTimeout(400); await shot(p, `${label(i)}-1等候室`); p.full = false; }));
+  const startedAt = Math.floor(Date.now() / 1000) + 1;
+  await host.click('#begin');
+  await playFloors(pages, 1, async (f, when) => {
+    if (when === 'pick') {
+      await Promise.all(cams.map((p, i) => layout(p, `${label(i)} 第 ${f} 層`)));
+      if (f === 1 || f === 4) await Promise.all(cams.map((p, i) => shot(p, `${label(i)}-2出招第${f}層`)));
+      if (n === 2) assert.ok(await host.locator('[data-move=fish1]').isDisabled() && /兩人局不能用/.test(await host.textContent('[data-move=fish1]')));
+      return;
+    }
+    await Promise.all(cams.map(async (p, i) => {
+      await inPhase(p, 'show');
+      if (f <= 2) { await p.waitForTimeout(n > 6 ? 2300 : 1500); await shot(p, `${label(i)}-3亮招第${f}層`); }
+      if (f === 3) { await p.waitForSelector('.lamp', { timeout: 30000 }); await p.waitForTimeout(1200); await shot(p, `${label(i)}-4亮燈`); }
+    }));
+  });
+  const r = await agree(pages);
+  assert.deepEqual([r.a.length, r.b.length], [Math.ceil(n / 2), Math.floor(n / 2)]);
+  await Promise.all(cams.map(async (p, i) => { await layout(p, `${label(i)} 開獎`); p.full = true; await shot(p, `${label(i)}-5開獎`); }));
+  if (fake) {
+    const topic = `realtime:ladderdraw:${host.code}`;
+    const peak = fake.peak(topic, startedAt);
+    console.log(`  ${n} 人：遊戲中最忙 1 秒收發 ${peak} 則，整場 ${fake.total(topic)} 則`);
+    assert.ok(peak <= 100, `每秒 ${peak} 則，超過免費方案`);
+  }
+};
 
 const cases = {
-  async normal(c) {
+  n2: full(2),
+  n3: full(3),
+  n6: full(6),
+  n7: full(7),
+  n12: full(12),
+
+  // 三台裝置、手動輸入房號、名額、暱稱當純文字、換貓、再來一局
+  async lobby(c) {
     const a = await device(c, { viewport: DESK });
-    await shot(a, 'home-1920');
-    const small = await device(c);
-    await shot(small, 'home-360');
+    await shot(a, '首頁-1440');
     const host = await open(c, '阿凱');
     assert.match(host.code, /^[2-9A-HJKMNP-Z]{4}$/);
     const b = await join(c, host.code.toLowerCase(), '小安');
     await count(host, 2);
-    // 第三位手動輸入房號，並用 Enter 送出
     await a.fill('#name', '<i>米</i>');
     await a.fill('#code', ` ${host.code.toLowerCase()} `);
     await a.press('#code', 'Enter');
@@ -96,57 +178,19 @@ const cases = {
     assert.ok(await b.locator('#begin').isHidden());
     await host.click('#less');
     await b.waitForFunction(() => document.getElementById('q0').textContent === '1 人');
-    await shot(host, 'lobby-360');
-    await shot(a, 'lobby-1920');
+    const free = b.locator('#cats-pick button:enabled').first();
+    const cat = await free.locator('img').getAttribute('alt');
+    await free.click();
+    await host.waitForFunction((x) => document.querySelectorAll('#people img')[1].alt === x, cat);
     await host.click('#begin');
-    await Promise.all([host, b, a].map((p) => visible(p.locator('#game'))));
-    const seenAt = await Promise.all([host, b, a].map(async (p, i) => {
-      await p.click(`.choices button:nth-child(${i + 1})`);
-      await p.waitForFunction(() => document.getElementById('step').textContent.includes('揭曉') && document.getElementById('step').textContent.includes('第 1 回合'), null, { polling: 20 });
-      return Date.now();
-    }));
-    console.log(`  揭曉畫面最大時間差 ${Math.max(...seenAt) - Math.min(...seenAt)} 毫秒`);
-    assert.match(await b.textContent('#stage'), /阿凱 選 1、小安 選 2、<i>米<\/i> 選 3/);
-    await playTurn([host, b, a], 2);
+    await playFloors([host, b, a]);
     const r = await agree([host, b, a]);
     assert.deepEqual([r.a.length, r.b.length], [1, 2]);
     await host.click('#again');
     await Promise.all([host, b, a].map((p) => count(p, 3)));
     await host.click('#begin');
-    await playTurn([host, b, a], 1);
-    await playTurn([host, b, a], 2);
-    const r2 = await agree([host, b, a]);
-    assert.notEqual(r2.code, r.code);
-  },
-
-  async twelve(c) {
-    const host = await open(c, '玩家零一二三四五');
-    const rest = await Promise.all(Array.from({ length: 11 }, async (_, i) => {
-      await new Promise((ok) => { setTimeout(ok, i * 500); });
-      return join(c, host.code, `第${i + 2}位旅客朋友`, { viewport: i === 0 ? DESK : PHONE });
-    }));
-    const all = [host, ...rest];
-    await Promise.all(all.map((p) => count(p, 12)));
-    await shot(host, 'lobby12-360');
-    await shot(rest[0], 'lobby12-1920');
-    const extra = await join(c, host.code, '第十三人');
-    await extra.waitForFunction(() => document.getElementById('toast').textContent.includes('已滿'));
-    const topic = `realtime:ladderdraw:${host.code}`;
-    const lobbyPeak = fake?.peak(topic);
-    await host.waitForTimeout(1500);
-    const startedAt = Math.floor(Date.now() / 1000);
-    await host.click('#begin');
-    // 真人不會同一瞬間按，錯開在 4 秒內
-    await Promise.all(all.map(async (p, i) => { await p.waitForTimeout(i * 350); await p.click('.choices button:nth-child(4)'); }));
-    await playTurn(all, 2);
-    const r = await agree([...all, extra]);
-    assert.deepEqual([r.a.length, r.b.length], [6, 6]);
-    if (fake) {
-      const peak = fake.peak(topic, startedAt);
-      console.log(`  12 人：每 0.5 秒來 1 人時最忙 1 秒 ${lobbyPeak} 則，遊戲中最忙 1 秒 ${peak} 則，整場共 ${fake.total(topic)} 則`);
-      assert.ok(peak <= 100, `遊戲中每秒 ${peak} 則，超過免費方案`);
-    }
-    await shot(host, 'done12-360');
+    await Promise.all([host, b, a].map((p) => atFloor(p, 1)));
+    assert.equal(await b.locator('.lamp, .door.open').count(), 0);
   },
 
   async errors(c) {
@@ -164,7 +208,8 @@ const cases = {
     await lost.click('#begin');
     const late = await join(c, code, '遲到');
     await late.waitForFunction(() => document.getElementById('toast').textContent.includes('已經開始'));
-    assert.match(await late.textContent('#step-note'), /正在觀看/);
+    await late.waitForFunction(() => document.querySelector('.msg span')?.textContent.includes('你正在觀看'), null, { timeout: 20000 });
+    assert.equal(await late.locator('.acts button:enabled').count(), 0);
     const empty = await device(c);
     await empty.click('[data-act=create]');
     assert.match(await empty.textContent('#error'), /請先填暱稱/);
@@ -192,17 +237,18 @@ const cases = {
     await count(host, 3);
     await visible(host.locator('#begin'));
     await host.click('#begin');
-    await visible(b.locator('#game'));
-    await b.click('.choices button:nth-child(5)');
+    await Promise.all([host, b, d].map((p) => atFloor(p, 1)));
+    await act(b, 0);
     await b.waitForTimeout(500);
     await b.reload();
-    await visible(b.locator('.choices button[aria-pressed=true]'));
-    assert.equal(await b.textContent('.choices button[aria-pressed=true]'), '5');
+    await b.waitForFunction(() => document.querySelector('.big')?.textContent === '出好了，等其他人', null, { timeout: 15000 });
     await d.net(false);
     await visible(d.locator('#banner'), 25000);
+    await act(host, 1);
+    await d.waitForTimeout(3000);
     await d.net(true);
     await d.locator('#banner').waitFor({ state: 'hidden', timeout: 25000 });
-    await playTurn([host, b, d], 2);
+    await playFloors([host, b, d], 2);
     const r = await agree([host, b, d]);
     assert.equal(r.a.length + r.b.length, 3);
   },
@@ -220,10 +266,11 @@ const cases = {
     await q.click('[data-act=invited]');
     await Promise.all([count(p, 2), count(q, 2)]);
     await p.click('#begin');
-    await playTurn([p, q], 1);
-    await playTurn([p, q], 2);
-    const r = await agree([p, q]);
-    assert.deepEqual([r.a.length, r.b.length], [1, 1]);
+    await Promise.all([p, q].map((x) => atFloor(x, 1)));
+    await act(p, 0);
+    await act(q, 1);
+    await Promise.all([p, q].map((x) => atFloor(x, 2)));
+    [p, q].forEach((x) => assert.deepEqual(x.errors, []));
   },
 
   // 同一個人把同一間房開在兩個分頁
@@ -241,13 +288,13 @@ const cases = {
     const d = await join(c, host.code, '第二位');
     await Promise.all([host, b, d].map((p) => count(p, 3)));
     await host.click('#begin');
-    await visible(b.locator('#game'));
-    await b.click('.choices button:nth-child(2)');
+    await Promise.all([b, d].map((p) => atFloor(p, 1)));
+    await act(b, 0);
     const t = Date.now();
     await host.close();
     await b.waitForFunction(() => document.getElementById('toast').textContent.includes('現在由你當房主'), null, { timeout: 25000 });
     console.log(`  接手花了 ${((Date.now() - t) / 1000).toFixed(1)} 秒`);
-    await playTurn([b, d], 2);
+    await playFloors([b, d], 2);
     const r = await agree([b, d]);
     assert.equal(r.a.length + r.b.length, 3);
     assert.ok(await b.locator('#again').isVisible());

@@ -1,8 +1,8 @@
 // 房間狀態機。每台裝置都跑同一份：房主負責裁定階段與時間，其他人保存完整狀態、隨時可接手。
 // 不碰 DOM，也不認得 Supabase；網路、時鐘與儲存都由外面傳入，所以測試可以用假時鐘跑。
 import { randomHex } from './hash.js';
-import { commitOf, lockHash, sealHash, startChain, replay } from './fair.js';
-import { MAX_PLAYERS, MIN_PLAYERS, cleanName, nameKey, isMessage, isState } from './check.js';
+import { commitOf, keyHash, keyOk, keyTurns, lockHash, sealHash, secureInt, startChain, replay } from './fair.js';
+import { CATS, MAX_PLAYERS, MIN_PLAYERS, cleanName, nameKey, isMessage, isState } from './check.js';
 
 export const T = {
   beat: 3000, // 房主報平安
@@ -11,10 +11,11 @@ export const T = {
   settle: 1500, // 剛連上或準備接手時，先聽別人說話的時間
   prune: 15000, // 等候室裡斷線多久就移除
   lockGrace: 600, // 時限到了之後，等最後一批訊息抵達
-  earlyLock: 1200, // 全部出招後提早鎖定前的緩衝
+  earlyLock: 400, // 全部出招後多久鎖定
   ackWait: 6000, // 等大家回報「已鎖定」
   soloWait: 20000, // 只剩一台裝置在線時，多等別人回來的時間
-  revealWait: 12000, // 等人公開亂數的上限
+  revealWait: 12000, // 決定獎項的回合，等人公開的上限
+  moveWait: 6000, // 其他回合等人亮招的上限
   resend: 2500, // 還沒被房主收錄的訊息多久重送
   push: 250, // 房主合併廣播的最短間隔
   // 免費方案每秒 100 則，1 則廣播給 12 人算 13 則，所以人越多間隔越長。
@@ -26,7 +27,7 @@ export const T = {
   noRoom: 5000,
 };
 
-const HOST_ONLY = new Set(['join', 'leave', 'commit', 'ack']);
+const HOST_ONLY = new Set(['join', 'cat', 'leave', 'commit', 'ack']);
 
 export class Room {
   constructor({ code, me, mode, net, games, gameId, store, now = Date.now, spread = Math.random, onChange = () => {}, onNotice = () => {} }) {
@@ -110,13 +111,21 @@ export class Room {
 
   move(move) {
     const my = this.mine();
-    if (!my || !this.canPlay()) return false;
+    if (!my || my.done || !this.canPlay()) return false;
     if (move !== null && !this.game().validMove(this.result.board, this.me.id, move)) return false;
+    my.done = true; // 出招後不能反悔，全員出完就能立刻鎖定
     this.makeCommit(my, move);
     this.sentAt.commit = 0;
     this.sync();
     this.onChange();
     return true;
+  }
+
+  pickCat(cat) {
+    if (!this.isPlayer() || this.s.phase !== 'lobby') return;
+    const m = { t: 'cat', cat };
+    if (this.isHost()) this.rule({ ...m, from: this.me.id });
+    else this.send(m);
   }
 
   again() {
@@ -139,6 +148,8 @@ export class Room {
   canPlay() {
     return !!this.s && this.s.phase === 'pick' && this.isPlayer() && !this.fault && this.hostNow() < this.s.until;
   }
+
+  isKey() { return keyTurns(this.game(), this.s.turns).includes(this.turn()); }
 
   // 鎖定後才算得出來的封條；只有 reveal 階段有意義。
   chain() { return this.s.log.length ? this.result.chain : startChain(this.s); }
@@ -260,10 +271,24 @@ export class Room {
     if (this.my?.round !== s.round) this.my = { round: s.round, turns: [] };
     const turn = this.turn();
     if (s.phase === 'pick' && !this.my.turns[turn]) {
-      this.my.turns[turn] = { seed: randomHex(32), moves: {}, commit: null, move: null, sealed: null, seen: {} };
-      this.makeCommit(this.my.turns[turn], null);
+      const opening = !!this.game().opening && turn === 0;
+      const my = { seed: this.my.keys?.[turn] ?? randomHex(32), moves: {}, commit: null, move: null, done: opening, sealed: null, seen: {} };
+      this.my.turns[turn] = my;
+      this.makeCommit(my, opening ? this.promiseKeys() : null);
     }
     return this.my.turns[turn] ?? null;
+  }
+
+  // 開局先承諾之後決定獎項要用的亂數，雜湊隨開局的內容一起公開。
+  promiseKeys() {
+    const { s } = this;
+    this.my.keys = {};
+    const keys = keyTurns(this.game(), s.turns).map((turn) => {
+      const seed = randomHex(32);
+      this.my.keys[turn] = seed;
+      return keyHash({ room: s.room, round: s.round, turn, id: this.me.id, seed });
+    });
+    return { keys };
   }
 
   makeCommit(my, move) {
@@ -288,9 +313,9 @@ export class Room {
     if (!my) return;
     const turn = this.turn();
     if (s.phase === 'pick') {
-      const early = my.move === null && this.hostNow() < s.at + Math.min(T.idle, this.game().pickMs / 3);
-      if (early || s.commits[id] === my.commit) return;
-      this.repeat('commit', () => ({ t: 'commit', round: s.round, turn, commit: my.commit, placed: my.move !== null }));
+      const early = !my.done && this.hostNow() < s.at + T.idle;
+      if (early || (s.commits[id] === my.commit && (!my.done || s.placed.includes(id)))) return;
+      this.repeat('commit', () => ({ t: 'commit', round: s.round, turn, commit: my.commit, placed: my.done }));
     } else if (s.phase === 'seal' && !s.acks.includes(id) && s.commits[id]) {
       const lock = this.lock();
       this.repeat(`ack${turn}`, () => ({ t: 'ack', round: s.round, lock }));
@@ -325,13 +350,13 @@ export class Room {
       return;
     }
     // 使用者剛按下的招式立刻送，其他自動送出的錯開。內容在送出當下才組，舊的不會蓋掉新的。
-    const quick = key === 'join' || (key === 'commit' && this.mine().move !== null);
+    const quick = key === 'join' || (key === 'commit' && this.mine().done && !(this.game().opening && this.turn() === 0));
     if (quick) { this.send(build()); return; }
     // 照加入順序輪流送，比隨機錯開更不會撞在同一秒。
     const wait = this.s.players.findIndex((p) => p.id === this.me.id) * T.slotEach;
     this.sentAt[key] = now + wait;
     this.later(wait, () => {
-      if (key !== 'commit' || this.s.commits[this.me.id] !== this.mine()?.commit) this.send(build());
+      if (key !== 'commit' || !this.s.placed.includes(this.me.id)) this.send(build());
     });
   }
 
@@ -341,7 +366,7 @@ export class Room {
     if (!s.contributors.includes(m.id) || m.seal !== this.seal()) return;
     const move = m.move ?? null;
     const c = commitOf({ room: s.room, round: s.round, turn: m.turn, id: m.id, seed: m.seed, move });
-    if (c !== s.commits[m.id]) return;
+    if (c !== s.commits[m.id] || !keyOk(s, this.game(), m.turn, m.id, m.seed)) return;
     this.noteReveals({ [m.id]: { seed: m.seed, move } });
     if (this.isHost() && !s.reveals[m.id]) {
       s.reveals[m.id] = { seed: m.seed, move };
@@ -402,9 +427,13 @@ export class Room {
         : s.players.length >= MAX_PLAYERS ? 'full'
           : s.players.some((p) => nameKey(p.name) === nameKey(m.name)) ? 'name' : null;
       if (why) { this.send({ t: 'no', to: m.from, why }); return; }
-      s.players.push({ id: m.from, name: m.name });
+      s.players.push({ id: m.from, name: m.name, cat: this.freeCat() });
       this.offlineSince.delete(m.from);
       this.requota();
+      this.touch();
+    } else if (m.t === 'cat') {
+      if (index === -1 || s.phase !== 'lobby' || s.players.some((p) => p.cat === m.cat)) return;
+      s.players[index].cat = m.cat;
       this.touch();
     } else if (m.t === 'leave') {
       if (index > -1 && s.phase === 'lobby') this.drop([m.from]);
@@ -421,6 +450,11 @@ export class Room {
       s.acks.push(m.from);
       this.touch();
     }
+  }
+
+  freeCat() {
+    const left = Array.from({ length: CATS }, (_, i) => i).filter((c) => !this.s?.players.some((p) => p.cat === c));
+    return left[secureInt(left.length)];
   }
 
   drop(ids) {
@@ -443,7 +477,7 @@ export class Room {
   openTurn() {
     const now = this.now();
     this.clearTurn();
-    Object.assign(this.s, { phase: 'pick', at: now, until: now + this.games[this.s.game].pickMs });
+    Object.assign(this.s, { phase: 'pick', at: now, until: now + this.games[this.s.game].pickMs(this.turn()) });
     this.touch(true);
   }
 
@@ -483,7 +517,8 @@ export class Room {
         s.until = now + T.earlyLock;
         this.touch();
       }
-      if (now >= s.until + T.lockGrace) this.phase('seal', T.ackWait);
+      const all = here.every((id) => s.placed.includes(id));
+      if (now >= s.until + (all ? 0 : T.lockGrace)) this.closePicks(here);
     } else if (s.phase === 'seal') {
       const all = here.every((id) => s.acks.includes(id) || !s.commits[id]);
       const enough = s.acks.length >= 2 && (all || now >= s.until);
@@ -500,6 +535,14 @@ export class Room {
     }
   }
 
+  // 決定獎項的回合先等大家回報，確定誰會公開亂數；其他回合只有招式要公開，直接亮招比較快。
+  closePicks(here) {
+    if (this.isKey()) { this.phase('seal', T.ackWait); return; }
+    const { s } = this;
+    s.contributors = here.filter((id) => s.commits[id]);
+    this.phase('reveal', T.moveWait);
+  }
+
   closeTurn(missing) {
     const { s } = this;
     s.log.push({ commits: s.commits, contributors: s.contributors, reveals: s.reveals, missing });
@@ -509,7 +552,7 @@ export class Room {
     if (this.fault) return;
     s.digest = this.result.digest;
     const at = this.now() + T.lead;
-    Object.assign(s, { phase: 'show', at, until: at + this.game().showMs });
+    Object.assign(s, { phase: 'show', at, until: at + this.game().showMs(this.result.board) });
     this.touch(true);
   }
 
@@ -596,7 +639,7 @@ export class Room {
     this.mode = 'join';
     this.s = {
       v: 1, room: this.code, epoch: 1, rev: 1, host: this.me.id, round: 1, phase: 'lobby',
-      players: [{ id: this.me.id, name: cleanName(this.me.name) }], quota: [1, 0], custom: false,
+      players: [{ id: this.me.id, name: cleanName(this.me.name), cat: this.freeCat() }], quota: [1, 0], custom: false,
       game: this.gameId, turns: 1, at: now, until: 0,
       commits: {}, placed: [], acks: [], contributors: null, reveals: {}, log: [], digest: null,
     };

@@ -28,7 +28,7 @@ test('格式不對的訊息一律忽略，不會丟例外', () => {
   const junk = [null, 1, 'x', [], {}, { t: 'state' }, { t: 'constructor', from: ID(0) }, { t: 'join', from: ID(0), name: ' x' },
     { t: 'join', from: ID(0), name: 'x'.repeat(9) }, { t: 'join', from: 'x', name: 'a' }, { t: 'state', from: ID(0), now: 1, s: { v: 1 } },
     { t: 'commit', from: ID(0), round: 1, turn: 0, commit: 'zz', placed: true },
-    { t: 'reveal', from: ID(0), id: ID(0), round: 1, turn: 0, seal: 'a'.repeat(64), seed: 'b'.repeat(64), move: { x: 'y'.repeat(300) } }];
+    { t: 'reveal', from: ID(0), id: ID(0), round: 1, turn: 0, seal: 'a'.repeat(64), seed: 'b'.repeat(64), move: { x: 'y'.repeat(500) } }];
   junk.forEach((m) => assert.equal(isMessage(m), false, JSON.stringify(m)));
   const w = world();
   const [host] = w.party(2);

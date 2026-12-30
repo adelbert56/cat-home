@@ -1,12 +1,12 @@
 // 假網路加假時鐘：一個程序裡模擬多台裝置，可以斷線、丟訊息、竄改。
 import { Room } from '../js/room.js';
-import { placeholder } from '../js/games/placeholder.js';
+import { placeholder } from './placeholder.mjs';
 
 export const ID = (i) => (i + 1).toString(16).padStart(16, '0');
 
-export function world({ code = 'AB2C', turns = 2, game = {} } = {}) {
+export function world({ code = 'AB2C', turns = 2, rules = null } = {}) {
   const w = { t: 1_000_000, nodes: [], code, sent: 0, tamper: null, log: [] };
-  const games = { placeholder: { ...placeholder, turns: () => turns, pickMs: 20000, showMs: 3000, ...game } };
+  const games = { game: rules ?? { ...placeholder, turns: () => turns, showMs: () => 3000 } };
   const announce = () => {
     const ids = w.nodes.filter((n) => n.link).map((n) => n.id);
     w.nodes.filter((n) => n.link).forEach((n) => n.h.presence(ids));
@@ -29,7 +29,7 @@ export function world({ code = 'AB2C', turns = 2, game = {} } = {}) {
       close() { w.unplug(n); },
     };
     n.room = new Room({
-      code, me: { id: n.id, name }, mode, net, games, gameId: 'placeholder',
+      code, me: { id: n.id, name }, mode, net, games, gameId: 'game',
       now: () => w.t + skew,
       store: {
         load: () => structuredClone(disk.data),
@@ -79,6 +79,6 @@ export function world({ code = 'AB2C', turns = 2, game = {} } = {}) {
   };
   w.phase = (name, node = w.nodes[0], turn) => w.until(() => node.room.s?.phase === name
     && (turn === undefined || node.room.turn() === turn));
-  w.done = () => w.until(() => w.nodes.filter((n) => n.link).every((n) => n.room.s?.phase === 'done'));
+  w.done = () => w.until(() => w.nodes.filter((n) => n.link).every((n) => n.room.s?.phase === 'done'), 400000);
   return w;
 }

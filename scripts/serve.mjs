@@ -5,8 +5,8 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = normalize(join(fileURLToPath(import.meta.url), '..', '..'));
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript' };
-const ALLOW = /^(index\.html|css[\\/].+|js[\\/].+)$/;
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.webp': 'image/webp' };
+const ALLOW = /^(index\.html|css[\\/].+|js[\\/].+|assets[\\/].+)$/;
 
 export function serve(port = 0, base = '/ladder-game/') {
   const server = createServer(async (req, res) => {
