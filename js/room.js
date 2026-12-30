@@ -1,0 +1,599 @@
+// 房間狀態機。每台裝置都跑同一份：房主負責裁定階段與時間，其他人保存完整狀態、隨時可接手。
+// 不碰 DOM，也不認得 Supabase；網路、時鐘與儲存都由外面傳入，所以測試可以用假時鐘跑。
+import { randomHex } from './hash.js';
+import { commitOf, lockHash, sealHash, startChain, replay } from './fair.js';
+import { MAX_PLAYERS, MIN_PLAYERS, cleanName, nameKey, isMessage, isState } from './check.js';
+
+export const T = {
+  beat: 3000, // 房主報平安
+  hostLost: 10000, // 這麼久沒聽到房主就接手
+  standby: 3000, // 第一順位沒接手時，下一位多等的時間
+  settle: 1500, // 剛連上或準備接手時，先聽別人說話的時間
+  prune: 15000, // 等候室裡斷線多久就移除
+  lockGrace: 600, // 時限到了之後，等最後一批訊息抵達
+  earlyLock: 1200, // 全部出招後提早鎖定前的緩衝
+  ackWait: 4000, // 等大家回報「已鎖定」
+  soloWait: 20000, // 只剩一台裝置在線時，多等別人回來的時間
+  revealWait: 12000, // 等人公開亂數的上限
+  resend: 1500, // 還沒被房主收錄的訊息多久重送
+  push: 250, // 房主合併廣播的間隔
+  lead: 800, // 揭曉後多久開始展示，讓各裝置同時開始
+  noRoom: 5000,
+};
+
+const HOST_ONLY = new Set(['join', 'leave', 'commit', 'ack']);
+
+export class Room {
+  constructor({ code, me, mode, net, games, gameId, store, now = Date.now, spread = Math.random, onChange = () => {}, onNotice = () => {} }) {
+    Object.assign(this, { code, me, mode, net, games, gameId, store, now, spread, onChange, onNotice });
+    this.s = null;
+    this.my = null; // 本局自己的秘密：每回合的亂數、招式與送出過的承諾
+    this.online = new Set();
+    this.up = false;
+    this.everUp = false;
+    this.offset = 0; // 自己時鐘減房主時鐘
+    this.lastHost = 0;
+    this.holdUntil = Infinity;
+    this.upAt = 0;
+    this.takeAt = 0;
+    this.sentAt = {};
+    this.queue = [];
+    this.offlineSince = new Map();
+    this.dirty = false;
+    this.pushedAt = 0;
+    this.beatAt = 0;
+    this.fault = null;
+    this.result = null;
+    this.closed = false;
+  }
+
+  // ---- 對外操作 ----
+
+  start() {
+    const saved = this.store?.load();
+    if (saved && isState(saved.s) && saved.s.room === this.code) {
+      this.s = saved.s;
+      this.my = saved.my ?? null;
+      this.offset = saved.offset ?? 0;
+      this.mode = saved.mode ?? this.mode;
+      this.fault = saved.fault ?? null;
+      this.compute();
+    }
+    this.lastHost = this.now();
+    this.net.open({
+      message: (m) => this.receive(m),
+      presence: (ids) => { this.online = new Set(ids); this.onChange(); },
+      status: (up) => this.setUp(up),
+    });
+  }
+
+  close() {
+    this.closed = true;
+    this.net.close();
+  }
+
+  leave() {
+    this.send({ t: 'leave' });
+    this.store?.clear();
+    this.close();
+  }
+
+  play(name) {
+    this.me.name = name;
+    this.mode = 'join';
+    this.sentAt = {};
+    this.save();
+  }
+
+  setQuota(first) {
+    if (!this.isHost() || this.s.phase !== 'lobby') return;
+    const n = this.s.players.length;
+    const a = Math.max(0, Math.min(n, Math.trunc(first)));
+    this.s.quota = [a, n - a];
+    this.s.custom = true;
+    this.touch();
+  }
+
+  begin() {
+    const { s } = this;
+    if (!this.isHost() || s.phase !== 'lobby' || s.players.length < MIN_PLAYERS) return false;
+    s.game = this.gameId;
+    s.turns = this.games[s.game].turns(s.players.length);
+    this.openTurn();
+    return true;
+  }
+
+  move(move) {
+    const my = this.mine();
+    if (!my || !this.canPlay()) return false;
+    if (move !== null && !this.game().validMove(this.result.board, this.me.id, move)) return false;
+    this.makeCommit(my, move);
+    this.sentAt.commit = 0;
+    this.sync();
+    this.onChange();
+    return true;
+  }
+
+  again() {
+    const { s } = this;
+    if (!this.isHost() || s.phase !== 'done') return;
+    Object.assign(s, { round: s.round + 1, phase: 'lobby', at: this.now(), until: 0, log: [], digest: null });
+    this.clearTurn();
+    this.requota();
+    this.touch(true);
+  }
+
+  // ---- 查詢 ----
+
+  isHost() { return !!this.s && this.s.host === this.me.id; }
+  isPlayer() { return !!this.s?.players.some((p) => p.id === this.me.id); }
+  game() { return this.games[this.s.game]; }
+  hostNow() { return this.isHost() ? this.now() : this.now() - this.offset; }
+  hostToLocal(t) { return this.isHost() ? t : t + this.offset; }
+  turn() { return this.s.log.length; }
+  canPlay() {
+    return !!this.s && this.s.phase === 'pick' && this.isPlayer() && !this.fault && this.hostNow() < this.s.until;
+  }
+
+  // 鎖定後才算得出來的封條；只有 reveal 階段有意義。
+  chain() { return this.s.log.length ? this.result.chain : startChain(this.s); }
+  lock() { return lockHash(this.chain(), this.turn(), this.s.commits); }
+  seal() { return sealHash(this.lock(), this.s.contributors); }
+
+  // ---- 連線 ----
+
+  setUp(up) {
+    if (this.closed) return;
+    this.up = up;
+    if (up) {
+      const now = this.now();
+      this.everUp = true;
+      this.upAt = now;
+      this.lastHost = now;
+      this.holdUntil = now + T.settle;
+      this.takeAt = 0;
+      this.sentAt = {};
+      this.hello();
+    }
+    this.onChange();
+  }
+
+  send(body) {
+    if (!this.up) return;
+    this.net.send({ ...body, from: this.me.id });
+  }
+
+  hello() { this.send({ t: 'hello', epoch: this.s?.epoch ?? 0, rev: this.s?.rev ?? 0 }); }
+  later(ms, run) { this.queue.push({ at: this.now() + ms, run }); }
+
+  receive(m) {
+    if (this.closed || !isMessage(m) || m.from === this.me.id) return;
+    if (m.t === 'state') this.takeState(m.s, m.now, m.from);
+    else if (m.t === 'beat') this.takeBeat(m);
+    else if (m.t === 'hello') this.takeHello(m);
+    else if (m.t === 'no') this.takeNo(m);
+    else if (m.t === 'reveal') this.takeReveal(m);
+    else if (HOST_ONLY.has(m.t)) {
+      if (this.isHost()) this.rule(m);
+      else if (m.t === 'leave' && m.from === this.s?.host) this.lastHost = Math.min(this.lastHost, this.now() - T.hostLost);
+    }
+  }
+
+  takeHello(m) {
+    if (!this.s) return;
+    if (this.isHost()) { this.touch(); return; }
+    // 房主可能正在換手，手上比較新的人也要回報，狀態才不會遺失。
+    const newer = this.s.epoch > m.epoch || (this.s.epoch === m.epoch && this.s.rev > m.rev);
+    const hostQuiet = this.now() - this.lastHost > T.beat + 1000 || m.from === this.s.host;
+    if (newer && hostQuiet) this.later(this.spread() * 400, () => this.sendState());
+  }
+
+  takeBeat(m) {
+    const { s } = this;
+    if (!s) { this.hello(); return; }
+    if (m.epoch < s.epoch) {
+      if (this.isHost()) this.touch();
+      return;
+    }
+    if (m.epoch === s.epoch && m.from === s.host) {
+      this.heardHost(m.now);
+      if (m.rev > s.rev) this.hello();
+    } else if (m.epoch > s.epoch) this.hello();
+  }
+
+  heardHost(hostTime) {
+    const sample = this.now() - hostTime;
+    // 延遲只會讓差值變大，取最小的最接近真實時差。
+    this.offset = this.offsetHost === this.s.host ? Math.min(this.offset, sample) : sample;
+    this.offsetHost = this.s.host;
+    this.lastHost = this.now();
+    this.takeAt = 0;
+  }
+
+  supersedes(a, b) {
+    if (a.epoch !== b.epoch) return a.epoch > b.epoch;
+    if (a.host === b.host) return a.rev > b.rev;
+    const rank = (s) => b.players.findIndex((p) => p.id === s.host);
+    return rank(a) !== -1 && rank(a) < rank(b);
+  }
+
+  takeState(next, hostTime, from) {
+    if (next.room !== this.code || !this.games[next.game]) return;
+    if (this.mode === 'create' && !this.s) { this.onNotice('code-used'); return; }
+    const old = this.s;
+    if (old && !this.supersedes(next, old)) {
+      if (from === old.host && next.epoch === old.epoch) this.heardHost(hostTime);
+      else if (this.isHost() && next.epoch < old.epoch) this.touch();
+      return;
+    }
+    if (from !== next.host && next.host === this.me.id && !old) this.holdUntil = this.now() + T.settle;
+    this.s = structuredClone(next);
+    if (from === next.host) this.heardHost(hostTime);
+    else {
+      this.offset = this.now() - hostTime;
+      this.offsetHost = null;
+    }
+    this.compute();
+    this.noteReveals();
+    this.save();
+    this.sync();
+    this.onChange();
+  }
+
+  takeNo(m) {
+    if (m.to !== this.me.id || m.from !== this.s?.host || this.isPlayer() || this.mode !== 'join') return;
+    this.mode = 'watch';
+    this.save();
+    this.onNotice(m.why);
+  }
+
+  // ---- 自己的承諾與公開 ----
+
+  mine() {
+    const { s } = this;
+    if (!s || !this.isPlayer() || s.phase === 'lobby') return null;
+    if (this.my?.round !== s.round) this.my = { round: s.round, turns: [] };
+    const turn = this.turn();
+    if (s.phase === 'pick' && !this.my.turns[turn]) {
+      this.my.turns[turn] = { seed: randomHex(32), moves: {}, commit: null, move: null, sealed: null, seen: {} };
+      this.makeCommit(this.my.turns[turn], null);
+    }
+    return this.my.turns[turn] ?? null;
+  }
+
+  makeCommit(my, move) {
+    const { s } = this;
+    const commit = commitOf({ room: s.room, round: s.round, turn: this.turn(), id: this.me.id, seed: my.seed, move });
+    my.moves[commit] = move;
+    my.commit = commit;
+    my.move = move;
+    this.save(); // 先存再送：重新整理後仍能公開同一份亂數
+  }
+
+  // 把「我想要的」與「房主已收錄的」對齊，沒收錄就重送。所有訊息都可重複送。
+  sync() {
+    const { s } = this;
+    if (!this.up || !s || this.fault) return;
+    const id = this.me.id;
+    if (this.mode === 'join' && !this.isPlayer()) {
+      if (s.phase === 'lobby' || !this.sentAt.join) this.repeat('join', () => ({ t: 'join', name: this.me.name }));
+      return;
+    }
+    const my = this.mine();
+    if (!my) return;
+    const turn = this.turn();
+    if (s.phase === 'pick' && s.commits[id] !== my.commit) {
+      this.repeat('commit', () => ({ t: 'commit', round: s.round, turn, commit: my.commit, placed: my.move !== null }));
+    } else if (s.phase === 'seal' && !s.acks.includes(id) && s.commits[id]) {
+      const lock = this.lock();
+      this.repeat(`ack${turn}`, () => ({ t: 'ack', round: s.round, lock }));
+    } else if (s.phase === 'reveal' && s.contributors.includes(id) && !s.reveals[id]) {
+      const seal = this.seal();
+      if (!(s.commits[id] in my.moves)) { this.fail('my-commit'); return; }
+      // 每回合只替一張封條公開亂數，房主事後換名單就會被抓到。
+      if (my.sealed && my.sealed !== seal) { this.fail('seal-changed'); return; }
+      if (!my.sealed) { my.sealed = seal; this.save(); }
+      this.repeat(`reveal${turn}`, () => ({ t: 'reveal', id, round: s.round, turn, seal, seed: my.seed, move: my.moves[s.commits[id]] }));
+    }
+    if (s.phase === 'reveal') this.relay(my, turn);
+  }
+
+  // 看過別人公開、房主卻還沒收錄的，幫忙轉送。內容對得上承諾才會被採用，所以誰轉送都一樣。
+  relay(my, turn) {
+    const { s } = this;
+    if (this.now() - this.hostToLocal(s.at) < T.resend) return;
+    for (const [id, r] of Object.entries(my.seen)) {
+      if (id === this.me.id || s.reveals[id]) continue;
+      this.repeat(`relay${turn}${id}`, () => ({ t: 'reveal', id, round: s.round, turn, seal: this.seal(), seed: r.seed, move: r.move }));
+    }
+  }
+
+  repeat(key, build) {
+    const now = this.now();
+    if (this.sentAt[key] && now - this.sentAt[key] < T.resend) return;
+    this.sentAt[key] = now;
+    if (this.isHost()) {
+      const m = { ...build(), from: this.me.id };
+      if (m.t === 'reveal') { this.send(m); this.takeReveal(m); } else this.rule(m);
+      return;
+    }
+    // 人多時錯開，避免同一瞬間超過免費方案的每秒訊息上限。
+    // 使用者剛按下的招式不等；內容在送出當下才組，舊的不會蓋掉新的。
+    const quick = key === 'join' || (key === 'commit' && this.mine().move !== null);
+    if (quick) this.send(build());
+    else this.later(this.spread() * this.s.players.length * 60, () => this.send(build()));
+  }
+
+  takeReveal(m) {
+    const { s } = this;
+    if (!s || s.phase !== 'reveal' || m.round !== s.round || m.turn !== this.turn()) return;
+    if (!s.contributors.includes(m.id) || m.seal !== this.seal()) return;
+    const move = m.move ?? null;
+    const c = commitOf({ room: s.room, round: s.round, turn: m.turn, id: m.id, seed: m.seed, move });
+    if (c !== s.commits[m.id]) return;
+    this.noteReveals({ [m.id]: { seed: m.seed, move } });
+    if (this.isHost() && !s.reveals[m.id]) {
+      s.reveals[m.id] = { seed: m.seed, move };
+      this.touch();
+    }
+  }
+
+  // 記下親眼看過誰公開了：可以幫忙轉送，房主若謊稱某人沒公開也會被抓到。
+  noteReveals(found = this.s.reveals) {
+    const my = this.s.phase === 'reveal' ? this.mine() : null;
+    if (my) Object.assign(my.seen, structuredClone(found));
+  }
+
+  // ---- 驗算 ----
+
+  compute() {
+    const { s } = this;
+    if (s.phase === 'lobby') {
+      this.result = null;
+      this.fault = null;
+      return;
+    }
+    try {
+      this.result = replay(s, this.game());
+      if (s.digest !== null && s.digest !== this.result.digest) throw new Error('digest');
+      if (this.my?.round === s.round) this.checkMine();
+    } catch (e) {
+      this.fail(e.code ?? e.message);
+    }
+  }
+
+  checkMine() {
+    this.s.log.forEach((entry, turn) => {
+      const my = this.my.turns[turn];
+      if (!my) return;
+      const mine = entry.commits[this.me.id];
+      if (mine && !(mine in my.moves)) throw new Error('my-commit');
+      if (my.sealed && my.sealed !== this.result.turns[turn].seal) throw new Error('seal-changed');
+      if (Object.keys(my.seen).some((id) => !entry.reveals[id])) throw new Error('reveal-hidden');
+    });
+  }
+
+  fail(code) {
+    if (this.fault) return;
+    this.fault = code;
+    this.save();
+    this.onChange();
+  }
+
+  // ---- 房主裁定 ----
+
+  rule(m) {
+    const { s } = this;
+    const index = s.players.findIndex((p) => p.id === m.from);
+    if (m.t === 'join') {
+      if (index !== -1) return;
+      const why = s.phase !== 'lobby' ? 'started'
+        : s.players.length >= MAX_PLAYERS ? 'full'
+          : s.players.some((p) => nameKey(p.name) === nameKey(m.name)) ? 'name' : null;
+      if (why) { this.send({ t: 'no', to: m.from, why }); return; }
+      s.players.push({ id: m.from, name: m.name });
+      this.offlineSince.delete(m.from);
+      this.requota();
+      this.touch();
+    } else if (m.t === 'leave') {
+      if (index > -1 && s.phase === 'lobby') this.drop([m.from]);
+    } else if (index === -1 || m.round !== s.round) {
+      // 不是本局玩家，或是上一局的舊訊息
+    } else if (m.t === 'commit') {
+      if (s.phase !== 'pick' || m.turn !== this.turn()) return;
+      s.commits[m.from] = m.commit;
+      s.placed = s.placed.filter((id) => id !== m.from);
+      if (m.placed) s.placed.push(m.from);
+      this.touch();
+    } else if (m.t === 'ack') {
+      if (s.phase !== 'seal' || m.lock !== this.lock() || !s.commits[m.from] || s.acks.includes(m.from)) return;
+      s.acks.push(m.from);
+      this.touch();
+    }
+  }
+
+  drop(ids) {
+    this.s.players = this.s.players.filter((p) => !ids.includes(p.id));
+    this.requota();
+    this.touch();
+  }
+
+  requota() {
+    const { s } = this;
+    const n = s.players.length;
+    const a = s.custom ? Math.min(s.quota[0], n) : Math.ceil(n / 2);
+    s.quota = [a, n - a];
+  }
+
+  clearTurn() {
+    Object.assign(this.s, { commits: {}, placed: [], acks: [], contributors: null, reveals: {} });
+  }
+
+  openTurn() {
+    const now = this.now();
+    this.clearTurn();
+    Object.assign(this.s, { phase: 'pick', at: now, until: now + this.games[this.s.game].pickMs });
+    this.touch(true);
+  }
+
+  phase(name, wait) {
+    const now = this.now();
+    Object.assign(this.s, { phase: name, at: now, until: now + wait });
+    this.touch(true);
+  }
+
+  // 改過狀態：遞增版本、重算、排入廣播。
+  touch(urgent = false) {
+    this.s.rev += 1;
+    this.dirty = true;
+    if (urgent) this.pushedAt = 0;
+    this.compute();
+    this.save();
+    this.onChange();
+  }
+
+  sendState() {
+    if (this.s) this.send({ t: 'state', now: this.hostNow(), s: this.s });
+  }
+
+  hostTick(now) {
+    const { s } = this;
+    const players = s.players.map((p) => p.id);
+    const here = players.filter((id) => id === this.me.id || this.online.has(id));
+    if (s.phase === 'lobby') {
+      for (const id of players) {
+        if (here.includes(id)) this.offlineSince.delete(id);
+        else if (!this.offlineSince.has(id)) this.offlineSince.set(id, now);
+      }
+      const gone = players.filter((id) => now - (this.offlineSince.get(id) ?? now) > T.prune);
+      if (gone.length) this.drop(gone);
+    } else if (s.phase === 'pick') {
+      if (here.every((id) => s.placed.includes(id)) && s.until > now + T.earlyLock) {
+        s.until = now + T.earlyLock;
+        this.touch();
+      }
+      if (now >= s.until + T.lockGrace) this.phase('seal', T.ackWait);
+    } else if (s.phase === 'seal') {
+      const all = here.every((id) => s.acks.includes(id) || !s.commits[id]);
+      const enough = s.acks.length >= 2 && (all || now >= s.until);
+      if (enough || (s.acks.length === 1 && now >= s.at + T.soloWait)) {
+        s.contributors = [...s.acks];
+        this.phase('reveal', T.revealWait);
+      }
+    } else if (s.phase === 'reveal') {
+      const missing = s.contributors.filter((id) => !s.reveals[id]);
+      if (missing.length === 0 || (now >= s.until && missing.length < s.contributors.length)) this.closeTurn(missing);
+    } else if (s.phase === 'show' && now >= s.until) {
+      if (s.log.length < s.turns) this.openTurn();
+      else this.phase('done', 0);
+    }
+  }
+
+  closeTurn(missing) {
+    const { s } = this;
+    s.log.push({ commits: s.commits, contributors: s.contributors, reveals: s.reveals, missing });
+    this.clearTurn();
+    s.digest = null;
+    this.compute();
+    if (this.fault) return;
+    s.digest = this.result.digest;
+    const at = this.now() + T.lead;
+    Object.assign(s, { phase: 'show', at, until: at + this.game().showMs });
+    this.touch(true);
+  }
+
+  // ---- 接手 ----
+
+  watchHost(now) {
+    const { s } = this;
+    if (!s || this.isHost() || !this.isPlayer() || this.fault) return;
+    if (this.takeAt) {
+      if (now >= this.takeAt + T.settle) {
+        // 自己的訊息有被服務收下，才能確定斷線的是房主不是自己。
+        if (this.net.lastOk() >= this.takeAt) this.becomeHost(now);
+        else this.takeAt = 0;
+      }
+      return;
+    }
+    const line = s.players.map((p) => p.id).filter((id) => id !== s.host && (id === this.me.id || this.online.has(id)));
+    const wait = T.hostLost + line.indexOf(this.me.id) * T.standby;
+    if (now - this.lastHost >= wait) {
+      this.takeAt = now;
+      this.hello();
+    }
+  }
+
+  becomeHost(now) {
+    const { s } = this;
+    const shift = this.offset;
+    this.takeAt = 0;
+    s.epoch += 1;
+    s.host = this.me.id;
+    s.at += shift;
+    s.until += shift;
+    if (s.phase === 'seal' || s.phase === 'reveal') s.until = Math.max(s.until, now + 5000);
+    this.offset = 0;
+    this.offsetHost = null;
+    this.offlineSince.clear();
+    this.sentAt = {};
+    this.touch(true);
+    this.onNotice('now-host');
+  }
+
+  // ---- 定時 ----
+
+  tick() {
+    if (this.closed) return;
+    const now = this.now();
+    const due = this.queue.filter((q) => q.at <= now);
+    this.queue = this.queue.filter((q) => q.at > now);
+    due.forEach((q) => q.run());
+    if (!this.up) return;
+    if (!this.s) this.lookForRoom(now);
+    if (this.s && this.isHost() && now >= this.holdUntil && !this.fault) {
+      this.hostTick(now);
+      if (this.dirty && now - this.pushedAt >= T.push) {
+        this.dirty = false;
+        this.pushedAt = now;
+        this.beatAt = now;
+        this.sendState();
+      } else if (now - this.beatAt >= T.beat) {
+        this.beatAt = now;
+        this.send({ t: 'beat', now, epoch: this.s.epoch, rev: this.s.rev });
+      }
+    } else this.watchHost(now);
+    this.sync();
+  }
+
+  lookForRoom(now) {
+    if (this.mode === 'create') {
+      const others = [...this.online].some((id) => id !== this.me.id);
+      if (others) this.onNotice('code-used');
+      else if (now >= this.holdUntil) this.found(now);
+      return;
+    }
+    if (now - (this.sentAt.hello ?? this.upAt) >= T.resend) {
+      this.sentAt.hello = now;
+      this.hello();
+    }
+    const others = [...this.online].some((id) => id !== this.me.id);
+    // 有人在但還沒回話，可能正在換房主，多等一下。
+    if (now - this.upAt >= (others ? T.hostLost + T.noRoom : T.noRoom)) this.onNotice('no-room');
+  }
+
+  found(now) {
+    this.mode = 'join';
+    this.s = {
+      v: 1, room: this.code, epoch: 1, rev: 1, host: this.me.id, round: 1, phase: 'lobby',
+      players: [{ id: this.me.id, name: cleanName(this.me.name) }], quota: [1, 0], custom: false,
+      game: this.gameId, turns: 1, at: now, until: 0,
+      commits: {}, placed: [], acks: [], contributors: null, reveals: {}, log: [], digest: null,
+    };
+    this.touch(true);
+  }
+
+  save() {
+    if (this.closed || !this.s) return;
+    this.store?.save({ s: this.s, my: this.my, offset: this.offset, mode: this.mode, fault: this.fault, name: this.me.name });
+  }
+}
