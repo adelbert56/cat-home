@@ -22,6 +22,7 @@ export const T = {
   push: 250, // 房主合併廣播的最短間隔
   // 免費方案每秒 100 則，1 則廣播給 12 人算 13 則，所以人越多間隔越長。
   pushEach: 80, // 每多一人，房主廣播間隔加這麼多
+  perSecond: 99, // 一秒收發的總量上限，見 hostRoom()
   slotEach: 190, // 自動送出的訊息照加入順序輪流，每人隔這麼久
   handover: 5000, // 換房主後，出招與放話至少再給這麼久（只有 paced 的玩法）
   idle: 5000, // 還沒出招的人，多久後才先送出「未出招」的承諾；大多數人只需要送一次
@@ -61,6 +62,7 @@ export class Room {
     this.dirty = false;
     this.pushedAt = 0;
     this.beatAt = 0;
+    this.hostSent = []; // 房主最近一秒廣播的時間
     this.fault = null;
     this.setup = null; // 這一局開始時的名單與項目，之後不准變
     this.result = null;
@@ -534,6 +536,15 @@ export class Room {
     });
   }
 
+  // paced 的玩法裡，房主這一秒還能廣播幾則。玩家輪流送最多占掉 1000 / slotEach 則，剩下的才是房主的；
+  // 換階段的廣播不受 pushEach 限制，沒有這個額度就會和報平安擠在同一秒。多算 0.1 秒當作網路快慢的餘裕。
+  hostRoom(now) {
+    if (this.s.phase === 'lobby' || !this.game().paced) return Infinity;
+    this.hostSent = this.hostSent.filter((t) => t > now - 1100);
+    const share = Math.floor(T.perSecond / this.s.players.length) - Math.ceil(1000 / T.slotEach);
+    return Math.max(2, share) - this.hostSent.length;
+  }
+
   // now 之後，自己的下一個時段從什麼時候開始。
   nextSlot(now, order = this.s.players.map((p) => p.id)) {
     const cycle = order.length * T.slotEach;
@@ -879,13 +890,17 @@ export class Room {
     if (!this.s) this.lookForRoom(now);
     if (this.s && this.isHost() && now >= this.holdUntil && !this.fault) {
       this.hostTick(now);
-      if (this.dirty && now - this.pushedAt >= Math.max(T.push, this.s.players.length * T.pushEach)) {
+      const room = this.hostRoom(now);
+      if (this.dirty && room > 0 && now - this.pushedAt >= Math.max(T.push, this.s.players.length * T.pushEach)) {
         this.dirty = false;
         this.pushedAt = now;
         this.beatAt = now;
+        this.hostSent.push(now);
         this.sendState();
-      } else if (now - this.beatAt >= T.beat) {
+      } else if (room > 1 && now - this.beatAt >= T.beat) {
+        // 報平安晚一點沒關係，永遠留一則額度給換階段的廣播
         this.beatAt = now;
+        this.hostSent.push(now);
         this.send({ t: 'beat', now, epoch: this.s.epoch, rev: this.s.rev });
       }
     } else this.watchHost(now);
