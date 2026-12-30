@@ -437,8 +437,11 @@ function renderGame(s) {
   const final = phase === 'done' && !room.fault;
   $('result').hidden = !final;
   if (final) renderResult(s);
-  // 驗算失敗就停在原地，不演出也不顯示獎項
-  if (room.fault) return;
+  const dead = phase === 'void' && !room.fault;
+  $('void').hidden = !dead;
+  $('void-again').hidden = !room.isHost();
+  // 驗算失敗或作廢就停在原地，不演出也不顯示獎項
+  if (room.fault || dead) return;
   const mine = phase === 'pick' || phase === 'talk' ? room.mine() : null;
   const slow = phase === 'reveal' && room.hostNow() - s.at > 3500;
   view.ui.update({
@@ -557,7 +560,7 @@ $('other').addEventListener('click', () => { quit(); setUrl(null); showHome('');
 $('wait-retry').addEventListener('click', () => location.reload());
 $('wait-back').addEventListener('click', () => { quit(); setUrl(null); showHome(''); });
 $('leave').addEventListener('click', () => {
-  if (room.s?.phase !== 'lobby' && room.s?.phase !== 'done' && room.isPlayer()
+  if (room.s?.phase !== 'lobby' && !['done', 'void'].includes(room.s?.phase) && room.isPlayer()
     && !window.confirm('這一局還沒結束，確定要離開嗎？你的貓會繼續走，但不會再出招。')) return;
   room.leave();
   quit();
@@ -574,7 +577,7 @@ $('begin').addEventListener('click', () => {
   drawTemplates();
 });
 $('sit').addEventListener('click', () => { room.play(room.me.name); render(); });
-$('again').addEventListener('click', () => room.again());
+for (const id of ['again', 'void-again']) $(id).addEventListener('click', () => room.again());
 $('copy-link').addEventListener('click', () => copy(inviteLink(), '已複製邀請連結'));
 $('copy-awards').addEventListener('click', () => copy(awardsText(), '已複製名單與頒獎'));
 function drawSound() {

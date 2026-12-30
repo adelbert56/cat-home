@@ -93,9 +93,9 @@ export function keyOk(s, game, turn, id, seed) {
   return index === -1 || !promised || promised[index] === keyHash({ room: s.room, round: s.round, turn, id, seed });
 }
 
-function nextChain(seal, reveals, missing) {
+function nextChain(seal, reveals, missing, again = []) {
   const seeds = Object.keys(reveals).sort().map((id) => [id, reveals[id].seed]);
-  return hashText(canonical([`${TAG}/mix`, seal, seeds, [...missing].sort()]));
+  return hashText(canonical([`${TAG}/mix`, seal, seeds, [...missing].sort(), ...(again.length ? [again] : [])]));
 }
 
 export class FairError extends Error {
@@ -107,7 +107,8 @@ export class FairError extends Error {
 
 /**
  * 從頭重播一場，回傳目前局面。任何對不上的地方都丟 FairError。
- * s.log 每筆是一個已揭曉的回合：{ commits, contributors, reveals, missing }，公開說話的回合則是 { talk }
+ * s.log 每筆是一個已揭曉的回合：{ commits, contributors, reveals, missing }，
+ * 有人全數掉線而重新封條時多一個 again（之前作廢的提供者名單）；公開說話的回合則是 { talk }
  */
 export function replay(s, game) {
   const ids = s.players.map((p) => p.id);
@@ -128,8 +129,10 @@ export function replay(s, game) {
       turns.push({ moves: {}, auto: [], seal: null, missing: [], thin: false });
       return;
     }
-    const { commits, contributors, reveals, missing } = entry;
-    const seal = sealHash(lockHash(chain, turn, commits), contributors);
+    const { commits, contributors, reveals, missing, again = [] } = entry;
+    const lock = lockHash(chain, turn, commits);
+    const seal = sealHash(lock, contributors);
+    const voided = again.map((ids0) => sealHash(lock, ids0));
     const listed = [...Object.keys(reveals), ...missing].sort();
     if (canonical(listed) !== canonical([...contributors].sort())) throw new FairError('reveal-list');
     if (step.seeds && Object.keys(reveals).length === 0) throw new FairError('no-entropy');
@@ -142,7 +145,7 @@ export function replay(s, game) {
       if (!keyOk(s, game, turn, id, r.seed)) throw new FairError('bad-key', id);
     }
     if (step.strict) missing.forEach((id) => withheld.add(id));
-    chain = nextChain(seal, reveals, missing);
+    chain = nextChain(seal, reveals, missing, again);
     const rng = makeRng(`${chain}|turn`);
     const moves = {};
     const auto = [];
@@ -155,7 +158,7 @@ export function replay(s, game) {
       }
     }
     board = game.apply(board, { turn, moves, rng, auto });
-    turns.push({ moves, auto, seal, missing, thin: step.seeds && Object.keys(reveals).length < 2 });
+    turns.push({ moves, auto, seal, voided, missing, thin: step.seeds && Object.keys(reveals).length < 2 });
   });
   const out = { chain, board, turns, outcome: null };
   if (ended()) out.outcome = finish(quota, game, board, chain, ids, withheld);

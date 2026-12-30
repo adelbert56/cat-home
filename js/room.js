@@ -3,7 +3,7 @@
 import { canonical, randomHex } from './hash.js';
 import { MAX_ITEMS, MIN_ITEMS, blankItems, evenCounts, itemProblems } from './items.js';
 import { commitOf, keyHash, keyOk, keyTurns, lockHash, sealHash, secureInt, startChain, stepOf, replay, wishHash } from './fair.js';
-import { CATS, MAX_PLAYERS, MIN_PLAYERS, cleanName, nameKey, isMessage, isState } from './check.js';
+import { CATS, MAX_AGAIN, MAX_PLAYERS, MIN_PLAYERS, cleanName, nameKey, isMessage, isState } from './check.js';
 
 export const T = {
   beat: 3000, // 房主報平安
@@ -244,7 +244,7 @@ export class Room {
 
   again() {
     const { s } = this;
-    if (!this.isHost() || s.phase !== 'done') return;
+    if (!this.isHost() || !['done', 'void'].includes(s.phase)) return;
     Object.assign(s, { round: s.round + 1, phase: 'lobby', at: this.now(), until: 0, log: [], digest: null, wishes: {} });
     this.clearTurn();
     this.requota();
@@ -441,6 +441,11 @@ export class Room {
       const early = !my.done && this.hostNow() < s.at + T.idle;
       if (early || (s.commits[id] === my.commit && (!my.done || s.placed.includes(id)))) return;
       this.repeat('commit', () => ({ t: 'commit', round: s.round, turn, commit: my.commit, placed: my.done }));
+    } else if (s.phase === 'seal' && s.again.length && (my.sealed || Object.keys(my.seen).length)) {
+      // 上一張封條的亂數已經有人公開過（自己送過，或看過別人的），再封一次就等於重抽，所以反對。
+      if (!my.objected) { my.objected = true; this.save(); }
+      const lock = this.lock();
+      this.repeat(`ack${turn}`, () => ({ t: 'ack', round: s.round, lock, used: true }));
     } else if (s.phase === 'seal' && !s.acks.includes(id) && s.commits[id]) {
       const lock = this.lock();
       this.repeat(`ack${turn}`, () => ({ t: 'ack', round: s.round, lock }));
@@ -552,11 +557,18 @@ export class Room {
 
   takeReveal(m) {
     const { s } = this;
-    if (!s || s.phase !== 'reveal' || m.round !== s.round || m.turn !== this.turn()) return;
-    if (!s.contributors.includes(m.id) || m.seal !== this.seal()) return;
+    if (!s || m.round !== s.round || m.turn !== this.turn()) return;
+    // 重新封條期間才送到的舊內容：不採用，但記下「已經有人公開過」。
+    const stale = s.phase === 'seal' && s.again.some((ids) => ids.includes(m.id) && m.seal === sealHash(this.lock(), ids));
+    if (!stale && (s.phase !== 'reveal' || !s.contributors.includes(m.id) || m.seal !== this.seal())) return;
     const move = m.move ?? null;
     const c = commitOf({ room: s.room, round: s.round, turn: m.turn, id: m.id, seed: m.seed, move });
     if (c !== s.commits[m.id] || !keyOk(s, this.game(), m.turn, m.id, m.seed)) return;
+    if (stale) {
+      const my = this.mine();
+      if (my) { my.seen[m.id] = { seed: m.seed, move }; this.save(); }
+      return;
+    }
     this.noteReveals({ [m.id]: { seed: m.seed, move } });
     if (this.isHost() && !s.reveals[m.id]) {
       s.reveals[m.id] = { seed: m.seed, move };
@@ -603,7 +615,10 @@ export class Room {
       }
       const mine = entry.commits[this.me.id];
       if (mine && !(mine in my.moves)) throw new Error('my-commit');
-      if (my.sealed && my.sealed !== this.result.turns[turn].seal) throw new Error('seal-changed');
+      const { seal, voided } = this.result.turns[turn];
+      // 自己不在時大家重新封條，不算竄改；自己在場反對過卻照樣進行，才算。
+      if (voided.length && !my.objected && (!my.sealed || my.sealed === seal || voided.includes(my.sealed))) return;
+      if (my.sealed && my.sealed !== seal) throw new Error('seal-changed');
       if (Object.keys(my.seen).some((id) => !entry.reveals[id])) throw new Error('reveal-hidden');
     });
   }
@@ -655,7 +670,9 @@ export class Room {
       if (m.placed) s.placed.push(m.from);
       this.touch();
     } else if (m.t === 'ack') {
-      if (s.phase !== 'seal' || m.lock !== this.lock() || !s.commits[m.from] || s.acks.includes(m.from)) return;
+      if (s.phase !== 'seal' || m.lock !== this.lock()) return;
+      if (m.used) { if (s.again.length) this.phase('void', 0); return; }
+      if (!s.commits[m.from] || s.acks.includes(m.from)) return;
       s.acks.push(m.from);
       this.touch();
     }
@@ -680,7 +697,7 @@ export class Room {
   }
 
   clearTurn() {
-    Object.assign(this.s, { commits: {}, placed: [], acks: [], contributors: null, reveals: {}, talk: {} });
+    Object.assign(this.s, { commits: {}, placed: [], acks: [], contributors: null, reveals: {}, talk: {}, again: [] });
   }
 
   openTurn() {
@@ -744,10 +761,11 @@ export class Room {
       if (enough || (s.acks.length === 1 && now >= s.at + T.soloWait)) {
         s.contributors = [...s.acks];
         this.phase('reveal', T.revealWait);
-      }
+      } else if (!s.acks.length && now >= s.at + T.soloWait) this.phase('void', 0); // 在場的人都沒有承諾過，開不下去
     } else if (s.phase === 'reveal') {
       const missing = s.contributors.filter((id) => !s.reveals[id]);
       if (missing.length === 0 || (now >= s.until && (missing.length < s.contributors.length || !this.step().seeds))) this.closeTurn(missing);
+      else if (now >= s.until) this.reseal();
     } else if (s.phase === 'show' && now >= s.until) {
       if (!this.result.outcome) this.openTurn();
       else this.phase('done', 0);
@@ -769,6 +787,16 @@ export class Room {
     this.phase('reveal', this.game().paced ? T.pacedWait : T.moveWait);
   }
 
+  // 該公開的人全部掉線、一份都沒公開：由現在在線的人重新回報、再封一次。
+  // 只要有任何裝置看過公開內容就不能重抽，那台會反對，這局就作廢。
+  reseal() {
+    const { s } = this;
+    if (s.again.length >= MAX_AGAIN) { this.phase('void', 0); return; }
+    s.again.push(s.contributors);
+    Object.assign(s, { contributors: null, acks: [], reveals: {} });
+    this.phase('seal', T.ackWait);
+  }
+
   record(entry) {
     const { s } = this;
     s.log.push(entry);
@@ -788,7 +816,7 @@ export class Room {
 
   closeTurn(missing) {
     const { s } = this;
-    if (!this.record({ commits: s.commits, contributors: s.contributors, reveals: s.reveals, missing })) return;
+    if (!this.record({ commits: s.commits, contributors: s.contributors, reveals: s.reveals, missing, ...(s.again.length ? { again: s.again } : {}) })) return;
     const at = this.now() + T.lead;
     Object.assign(s, { phase: 'show', at, until: at + this.game().showMs(this.result.board) });
     this.touch(true);
@@ -881,7 +909,7 @@ export class Room {
       v: 2, room: this.code, epoch: 1, rev: 1, host: this.me.id, round: 1, phase: 'lobby',
       players: [{ id: this.me.id, name: cleanName(this.me.name), cat: this.freeCat() }], items: blankItems(1), custom: false,
       game: this.gameId, turns: 1, at: now, until: 0,
-      commits: {}, placed: [], acks: [], contributors: null, reveals: {}, talk: {}, wishes: {}, log: [], digest: null,
+      commits: {}, placed: [], acks: [], contributors: null, reveals: {}, talk: {}, again: [], wishes: {}, log: [], digest: null,
     };
     this.touch(true);
   }
