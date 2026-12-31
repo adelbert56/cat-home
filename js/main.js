@@ -181,6 +181,8 @@ function show(id) {
   document.body.classList.toggle('playing', id === 'game');
   if (id !== 'game') setScene('calm');
   $('sound-hint').hidden = soundState() !== 'locked' || id === 'home';
+  const sub = { home: '剪紙爬梯抽籤', wait: '剪紙爬梯抽籤', lobby: '等候室', game: '遊戲中' }[id];
+  if (sub && $('brand-sub')) $('brand-sub').textContent = sub;
 }
 
 function showWait(text, stuck = false) {
@@ -271,8 +273,9 @@ function renderLobby(s) {
   $('crowd-word').textContent = table ? '這一場的貓' : '已經到的貓';
   $('lobby-note').textContent = host ? '' : `等房主「${hostName}」按開始`;
   // 房主先邀請再設定；來賓已經在房間裡，邀請放最後
-  const place = host ? $('setup') : $('lobby-actions');
-  if ($('invite').nextElementSibling !== place) $('hall').insertBefore($('invite'), place);
+  const deck = $('lobby-deck');
+  if (host && deck.firstElementChild !== $('invite')) deck.prepend($('invite'));
+  else if (!host && deck.lastElementChild !== $('invite')) deck.append($('invite'));
 }
 
 const JOINING = 3000;
@@ -282,7 +285,7 @@ function lateness(p, now) {
   return { away: gone && !joining, joining };
 }
 
-// 屋簷上的貓：每排 4 隻，沒到的位置留空。手機只多留到排滿，寬螢幕一次看到 12 個位置。
+// 窗台上的貓：2 人排 2 格、3-6 人排 6 格、7-12 人排 12 格，空位顯示暗窗。
 function renderPeople(s) {
   const n = s.players.length;
   // 名單比連線狀態早到一兩秒，剛加入的人先當作連線中，不急著說他斷線
@@ -298,13 +301,24 @@ function renderPeople(s) {
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const focused = document.activeElement?.id === 'my-cat';
-  const seats = Math.min(MAX_PLAYERS, Math.max(4, Math.ceil(n / 4) * 4));
+  const seats = n <= 2 ? 2 : n <= 6 ? 6 : MAX_PLAYERS;
+  box.className = `people a-cat-grid n-${seats}`;
   box.replaceChildren(...list.map((p) => {
     const tags = [p.me && '你', p.host && '房主', p.away && '斷線中', p.joining && '連線中'].filter(Boolean).join('、');
     const npc = table && characterOf(p.name);
-    const kids = [node('img', { src: catImage(p.cat, npc?.cat === p.cat ? npc.pose : 'cheer'), alt: CATS[p.cat][1] }), node('span', { className: 'who', textContent: p.name }),
-      node('small', { textContent: npc ? npc.label : p.me ? `${p.host && !table ? '房主，' : ''}換貓` : tags })];
-    const li = node('li', { className: `${p.away ? 'away' : ''} ${p.me ? 'me' : ''} ${greeted.has(p.id) ? '' : 'new'}` });
+    const slot = node('div', { className: 'a-window-slot' },
+      node('img', { className: 'a-win-cat', src: catImage(p.cat, npc?.cat === p.cat ? npc.pose : 'cheer'), alt: CATS[p.cat][1] }));
+    const who = node('span', { className: `who nametag${p.me ? ' is-me' : p.host ? ' is-host' : p.away ? ' is-away' : ''}`, textContent: p.name });
+    const meta = node('small', { className: 'a-perch-meta' });
+    if (npc) meta.append(node('span', { className: 'role-pill npc', textContent: npc.label }));
+    else {
+      if (p.host && !table) meta.append(node('span', { className: 'role-pill host', textContent: '房主' }));
+      if (p.me) meta.append(node('span', { className: 'role-pill change', textContent: '換貓' }));
+      if (p.away) meta.append(node('span', { className: 'role-pill away', textContent: '斷線中' }));
+      else if (p.joining) meta.append(node('span', { className: 'role-pill npc', textContent: '連線中' }));
+    }
+    const kids = [slot, who, meta];
+    const li = node('li', { className: `a-perch${p.away ? ' away' : ''}${p.me ? ' me' : ''}${greeted.has(p.id) ? '' : ' new'}` });
     if (p.me) {
       const b = node('button', { type: 'button', id: 'my-cat' }, ...kids);
       b.setAttribute('aria-label', `${p.name}（${tags}），換一隻貓`);
@@ -313,8 +327,11 @@ function renderPeople(s) {
     } else li.append(...kids);
     greeted.add(p.id);
     return li;
-  }), ...Array.from({ length: MAX_PLAYERS - n }, (_, i) => {
-    const li = node('li', { className: `empty${n + i >= seats ? ' extra' : ''}` });
+  }), ...Array.from({ length: Math.max(0, seats - n) }, (_, i) => {
+    const li = node('li', { className: 'a-perch is-empty empty' },
+      node('div', { className: 'a-window-slot' }),
+      node('span', { className: 'a-empty-plaque', textContent: `空窗台 ${n + i + 1}` }),
+      node('small', { className: 'a-perch-meta' }));
     li.setAttribute('aria-hidden', 'true');
     return li;
   }));
@@ -605,11 +622,12 @@ function renderMine(s) {
   const key = JSON.stringify([label, big, mood, note, me?.cat]);
   if ($('mine').dataset.key === key) return;
   $('mine').dataset.key = key;
-  $('mine').className = `mine${k === undefined ? '' : ` item${k}`}`;
+  $('mine').className = `mine a-result-hero${k === undefined ? '' : ` item${k}`}`;
   $('mine').replaceChildren(...(me ? [node('img', { src: catImage(me.cat, mood), alt: '' })] : []), node('p', {}, node('span', { textContent: label }), node('strong', { textContent: big }), ...(note ? [node('span', { className: 'aside', textContent: note })] : [])));
 }
 
 function renderResult(s) {
+  if ($('brand-sub')) $('brand-sub').textContent = '本局結果';
   const { outcome, digest } = room.result;
   renderMine(s);
   $('lists').replaceChildren(...resultNames(s).map(({ name, k, list }) => node('section', {},
@@ -752,6 +770,7 @@ function drawSound() {
   const state = soundState();
   document.body.dataset.sound = state;
   $('sound').setAttribute('aria-label', `聲音設定，${{ off: '目前關閉', locked: '點一下畫面就會開始', on: [music && '音樂', sfx && '音效'].filter(Boolean).join('與') + '開啟中' }[state]}`);
+  if ($('sound-label')) $('sound-label').textContent = state === 'on' ? '聲音 開' : '聲音 關';
   for (const b of $('sound-menu').querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.sound === 'music' ? music : sfx));
   $('sound-hint').hidden = state !== 'locked' || !$('home').hidden;
   const cue = !music ? '開音樂' : state === 'on' ? '音樂播放中，點這裡關掉' : '點一下畫面，音樂就開始';

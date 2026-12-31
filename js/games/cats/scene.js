@@ -196,10 +196,15 @@ export function createScene(stage, { view, player, nameOf, itemName, lift = 0.36
   function draw({ order, planks, lampAt = null, y = SY[0], doors = null, signs = null }) {
     lane = lanes(view().players.length);
     world.replaceChildren();
-    world.style.clipPath = `inset(0 ${2048 - lane.right}px 0 ${lane.left}px round 14px)`;
     world.dataset.edges = `${lane.left} ${lane.right}`; // 給版面測試用
-    el('div', 'bld', world);
-    if (view().players.length > 6) el('div', 'bld two', world);
+    const bldWrap = el('div', 'bld-wrap', world);
+    bldWrap.style.clipPath = `inset(0 ${2048 - lane.right}px 0 ${lane.left}px)`;
+    el('div', 'bld', bldWrap);
+    if (view().players.length > 6) el('div', 'bld two', bldWrap);
+    const streetLeft = el('div', 'street-side street-left', world);
+    streetLeft.style.left = `${lane.left - 1024}px`;
+    const streetRight = el('div', 'street-side street-right', world);
+    streetRight.style.left = `${lane.right}px`;
     doorEls = lane.doors.map(({ box, flip, src }) => {
       const d = el('div', `door${flip ? ' flip' : ''}`, world);
       d.style.left = `${box[0]}px`;
