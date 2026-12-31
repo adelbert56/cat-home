@@ -81,6 +81,10 @@ export function createScene(stage, { view, player, nameOf, itemName, lift = 0.36
     world.style.transition = quick || calm.matches ? 'none' : '';
     world.style.transform = `scale(${s}) translate(${-left}px, ${-top}px)`;
     frame = { left, right: left + vw, top, bottom: top + vh };
+    if (quick) {
+      Object.values(cats).forEach(placeTag);
+      world.querySelectorAll('.sign[data-door-sign]').forEach(placeDoorSign);
+    }
     cropText();
   }
   function cropText() {
@@ -236,10 +240,16 @@ export function createScene(stage, { view, player, nameOf, itemName, lift = 0.36
       put(id, (lane.doors[l].box[0] + lane.doors[l].box[1]) / 2, 1390, seconds);
     });
   }
+  function placeDoorSign(s) {
+    const tagTops = Object.values(cats).map((c) => c.y + parseFloat(c.tag.style.top || '0') - 6);
+    const maxBottom = Math.min(1204, ...tagTops);
+    s.style.top = `${Math.min(1188, maxBottom - s.offsetHeight / 2)}px`;
+  }
   function openDoor(i, doors) {
     doorEls[i].classList.add('open');
-    const s = sign(i, doors[i], 1180);
-    s.style.top = `${Math.min(1180, 1200 - s.offsetHeight / 2)}px`; // 底邊固定，兩行也不會壓到貓的名牌
+    const s = sign(i, doors[i], 1188);
+    s.dataset.doorSign = '1';
+    placeDoorSign(s); // 底邊對齊且動態避開 8 字三行名牌，也不壓到最下層的橋
   }
 
   return {

@@ -11,15 +11,15 @@ const LABEL = {
 export function mount(root, api) {
   root.classList.add('cats');
   const frame = el('section', 'stage-frame a-stage-frame', root);
-  const hud = el('div', 'a-game-hud-top', frame);
-  const chip = el('strong', 'chip a-act-tag', hud, '快速模式');
-  const floorBox = el('div', 'a-floor-dots', hud);
-  const floorLabel = el('span', 'a-floor-label', floorBox, `樓層 0 / ${FLOORS}`);
-  const dots = el('div', 'dots', floorBox);
-  for (let i = 0; i < FLOORS; i += 1) el('i', '', dots);
   const stage = el('div', 'stage', frame);
   stage.setAttribute('role', 'img');
   const side = el('div', 'side a-deck', root);
+  const hud = el('div', 'a-side-hud', side);
+  const dots = el('div', 'dots', hud);
+  for (let i = 0; i < FLOORS; i += 1) el('i', '', dots);
+  const hudRow = el('div', 'a-side-hud-row', hud);
+  const chip = el('strong', 'chip a-act-tag', hudRow, '快速模式');
+  const floorLabel = el('span', 'a-floor-label', hudRow, `樓層 0 / ${FLOORS}`);
   const card = el('div', 'a-card-t2 a-deck-grow a-turn-card', side);
   const head = el('div', 'head', card);
   const msgBox = el('div', 'msg', head);
