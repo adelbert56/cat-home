@@ -16,18 +16,34 @@ const ACTS = { fast: '第一幕　熱鬧趕路', gala: '開獎時刻', wits: '�
 
 export function mount(root, api) {
   root.classList.add('cats', 'wits');
-  const stage = el('div', 'stage', root);
+  const frame = el('section', 'stage-frame a-stage-frame', root);
+  const bar = el('div', 'bar a-game-hud-top', frame);
+  const chip = el('strong', 'chip a-act-tag', bar);
+  const floorBox = el('div', 'a-floor-dots', bar);
+  const floorLabel = el('span', 'a-floor-label', floorBox, `樓層 0 / ${FLOORS}`);
+  const dots = el('div', 'dots', floorBox);
+  for (let i = 0; i < FLOORS; i += 1) el('i', '', dots);
+  const stage = el('div', 'stage', frame);
   const ring = el('div', 'arena', stage);
   ring.hidden = true;
-  const side = el('div', 'side', root);
+  const side = el('div', 'side a-deck', root);
   // 悄悄話自成一列，不疊在場景上
   const letters = el('ul', 'letters', side);
   letters.setAttribute('aria-live', 'polite');
-  const bar = el('div', 'bar', side);
-  const chip = el('strong', 'chip', bar);
-  const dots = el('div', 'dots', bar);
-  for (let i = 0; i < FLOORS; i += 1) el('i', '', dots);
-  const emotes = el('div', 'emotes', bar);
+  const card = el('div', 'a-card-t2 a-deck-grow a-turn-card', side);
+  const head = el('div', 'head', card);
+  const msgBox = el('div', 'msg', head);
+  msgBox.setAttribute('role', 'status');
+  const title = el('strong', '', msgBox);
+  const note = el('span', '', msgBox);
+  const clock = el('div', 'clock', head);
+  clock.setAttribute('aria-hidden', 'true');
+  const strip = el('ol', 'strip', card);
+  strip.setAttribute('aria-label', '每扇門後面的項目，由左到右');
+  const panel = el('div', 'panel', card);
+  const emoteCard = el('div', 'a-card-t1 a-emote-card', side);
+  el('span', 'a-emote-label', emoteCard, '對全場嗆聲');
+  const emotes = el('div', 'emotes', emoteCard);
   emotes.setAttribute('role', 'group');
   emotes.setAttribute('aria-label', '嗆聲');
   EMOTES.forEach(([label], k) => {
@@ -39,16 +55,6 @@ export function mount(root, api) {
       setTimeout(() => [...emotes.children].forEach((x) => { x.disabled = false; }), 2000);
     });
   });
-  const head = el('div', 'head', side);
-  const msgBox = el('div', 'msg', head);
-  msgBox.setAttribute('role', 'status');
-  const title = el('strong', '', msgBox);
-  const note = el('span', '', msgBox);
-  const clock = el('div', 'clock', head);
-  clock.setAttribute('aria-hidden', 'true');
-  const strip = el('ol', 'strip', side);
-  strip.setAttribute('aria-label', '每扇門後面的項目，由左到右');
-  const panel = el('div', 'panel', side);
   side.append(api.result);
 
   let v = null;
@@ -698,15 +704,20 @@ export function mount(root, api) {
     const { phase, turn, board } = v;
     const at = board.mid ? board.mid.floor : board.floor;
     const ending = phase === 'show' || phase === 'done';
-    [...dots.children].forEach((d, i) => d.classList.toggle('on', i < (ending ? Math.max(0, board.last.floor + 1) : Math.min(FLOORS, turn === 0 ? 0 : at + 1))));
+    const curFloor = ending ? Math.max(0, board.last.floor + 1) : Math.min(FLOORS, turn === 0 ? 0 : at + 1);
+    [...dots.children].forEach((d, i) => d.classList.toggle('on', i < curFloor));
+    floorLabel.textContent = phase === 'done' ? '公平性驗證通過' : `樓層 ${curFloor} / ${FLOORS}`;
     root.dataset.phase = phase;
     root.dataset.stage = board.stage;
     root.classList.toggle('spectator', !!board.order && !board.order.includes(v.me));
     panel.hidden = phase === 'done';
-    emotes.hidden = !board.order?.includes(v.me);
+    const showEmotes = !!board.order?.includes(v.me) && phase !== 'done';
+    emotes.hidden = !showEmotes;
+    emoteCard.hidden = !showEmotes;
     world.setAttribute('aria-label', board.order ? `從左到右：${(board.mid?.now ?? board.order).map(nameOf).join('、')}` : '老公寓');
     const seen = phase === 'show' ? board.last.floor : at;
-    if (board.stage !== 'wish') setAct(seen < 2 ? 'fast' : seen >= LAST ? 'last' : 'wits');
+    if (phase === 'done') chip.textContent = '所有貓都回家了';
+    else if (board.stage !== 'wish') setAct(seen < 2 ? 'fast' : seen >= LAST ? 'last' : 'wits');
     else if (phase !== 'show') setAct('gala');
     drawLetters();
 
