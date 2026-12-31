@@ -95,9 +95,9 @@
   box-shadow: 0 3px 0 var(--amber-deep);
 }
 .asks button:disabled {
-  background: #e5dcc9;
-  color: #6b6356;
-  border-style: dashed;
+  background: #dfd6c3;
+  color: #3d352a;
+  border: 2px dashed #8a7d66;
   box-shadow: none;
   cursor: not-allowed;
 }

@@ -144,7 +144,7 @@ ul {
   line-height: 1.25;
   cursor: pointer;
   text-decoration: none;
-  transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.15s ease, border-color 0.15s ease;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
   touch-action: manipulation;
   user-select: none;
 }
@@ -162,10 +162,14 @@ ul {
   transform: translateY(3px);
   box-shadow: 0 1px 0 var(--vermilion-deep), 0 2px 4px rgba(14, 22, 42, 0.2);
 }
-.btn-primary:disabled {
+/* 全站停用按鈕共用高對比未上墨紙色（#3d352a / #dfd6c3 對比 8.0:1） */
+.btn:disabled,
+.btn-primary:disabled,
+.btn-secondary:disabled,
+.btn-jade:disabled {
   background: #dfd6c3;
-  color: #4a4236;
-  border: 2px dashed #9e9179;
+  color: #3d352a;
+  border: 2px dashed #8a7d66;
   box-shadow: none;
   cursor: not-allowed;
   transform: none;
@@ -185,13 +189,6 @@ ul {
   transform: translateY(2px);
   box-shadow: 0 1px 0 var(--paper-edge);
 }
-.btn-secondary:disabled {
-  background: #eae2d2;
-  color: #655d4f;
-  border-color: #c8bea9;
-  box-shadow: none;
-  cursor: not-allowed;
-}
 
 .btn-jade {
   background: var(--jade);
@@ -205,13 +202,6 @@ ul {
 .btn-jade:active:not(:disabled) {
   transform: translateY(3px);
   box-shadow: 0 1px 0 var(--jade-deep);
-}
-.btn-jade:disabled {
-  background: #dfd6c3;
-  color: #4a4236;
-  border-color: #9e9179;
-  box-shadow: none;
-  cursor: not-allowed;
 }
 
 /* 輸入框 */

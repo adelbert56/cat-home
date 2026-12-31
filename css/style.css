@@ -111,6 +111,7 @@ body[data-sound="on"] .sound .mute {
 
 /* 聲音選單 Popover */
 .sound-menu {
+  color-scheme: light;
   position: fixed;
   inset: 4.2rem max(1rem, calc((100vw - 1380px) / 2 + 1rem)) auto auto;
   margin: 0;
@@ -246,6 +247,7 @@ body.playing main {
 }
 
 .a-card-t2 {
+  color-scheme: light;
   background-color: var(--paper-ivory);
   background-image: var(--paper-grain);
   color: var(--ink-deep);
@@ -871,7 +873,10 @@ body.playing main {
 }
 .item-names button:disabled,
 .item-counts button:disabled {
-  opacity: 0.45;
+  background: #dfd6c3;
+  color: #3d352a;
+  border-style: dashed;
+  border-color: #8a7d66;
   cursor: not-allowed;
 }
 .wrong {
@@ -987,10 +992,32 @@ body.playing main {
   outline-offset: 2px;
 }
 .a-mode-list input {
+  appearance: none;
   width: 20px;
   height: 20px;
-  margin-top: 3px;
-  accent-color: var(--vermilion);
+  margin: 3px 0 0;
+  border-radius: 50%;
+  border: 2.5px solid #7d7059;
+  background: #fffdf7;
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: pointer;
+}
+.a-mode-list input::after {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--vermilion);
+  transform: scale(0);
+  transition: transform 0.12s ease;
+}
+.a-mode-list input:checked {
+  border-color: var(--vermilion);
+}
+.a-mode-list input:checked::after {
+  transform: scale(1);
 }
 .a-mode-list input:focus-visible { outline: none; }
 .a-mode-list strong {
@@ -1060,6 +1087,7 @@ body.playing main {
 
 /* ================= 對話框（QR Code / 換造型） ================= */
 dialog {
+  color-scheme: light;
   margin: auto;
   border: 2px solid var(--paper-edge);
   border-radius: var(--r-card);
@@ -1230,8 +1258,9 @@ dialog form button {
 .a-award-grid li {
   display: grid;
   grid-template-columns: 56px 1fr;
-  gap: 2px 10px;
+  gap: 3px 10px;
   align-items: center;
+  align-content: center;
   padding: 10px 12px;
   border-radius: 12px;
   background: #fff8e6;
@@ -1375,6 +1404,7 @@ dialog form button {
   .a-cat-grid.n-2 .a-window-slot { max-width: 330px; }
   .a-cat-grid.n-6 .a-window-slot { max-width: 235px; }
   .a-cat-grid.n-12 .a-window-slot { max-width: 175px; }
+  .a-award-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* ================= 2650x1850 超寬螢幕斷點：修正屋頂無黑帶 + 右側說明字/單選圈/名牌再放大一級 ================= */
@@ -1418,6 +1448,11 @@ dialog form button {
     width: 28px;
     height: 28px;
     margin-top: 5px;
+    border-width: 3px;
+  }
+  .a-mode-list input::after {
+    width: 14px;
+    height: 14px;
   }
   .nametag {
     font-size: 0.9rem;
@@ -1436,11 +1471,13 @@ dialog form button {
   .a-cat-grid.n-12 .a-window-slot { max-width: 280px; }
   .a-result-hero { padding: 24px 28px; }
   .a-result-hero img { height: 152px; }
-  .a-award-grid li { grid-template-columns: 86px 1fr; padding: 14px 16px; }
+  .a-award-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .a-award-grid li { grid-template-columns: 86px 1fr; gap: 4px 14px; padding: 14px 16px; }
   .awards .faces img { height: 80px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .a-perch.new .a-win-cat { animation: none; }
-  .sound-menu i::after { transition: none; }
+  .sound-menu i::after,
+  .a-mode-list input::after { transition: none; }
 }
