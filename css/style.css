@@ -229,10 +229,28 @@ main {
   display: grid;
   align-content: center;
 }
+body.playing .top {
+  padding: 5px 16px;
+}
+body.playing .brand-plaque {
+  padding: 4px 10px 4px 6px;
+  gap: 6px;
+  min-height: 44px;
+}
+body.playing .brand-plaque .brand-emblem {
+  width: 26px;
+  height: 26px;
+}
+body.playing .brand-plaque .brand-title {
+  font-size: 1rem;
+}
+body.playing .brand-plaque .brand-sub {
+  display: none;
+}
 body.playing main {
   align-content: stretch;
   padding-top: 0;
-  padding-bottom: 8px;
+  padding-bottom: 6px;
 }
 
 .a-card-t1 {
@@ -1358,7 +1376,8 @@ dialog form button {
 /* ================= 360px / 390px 手機斷點 ================= */
 @media (max-width: 520px) {
   .top { padding: 6px 10px; gap: 6px; }
-  body.playing main { padding: 0 8px 4px; }
+  body.playing .top { padding: 4px 6px; gap: 4px; }
+  body.playing main { padding: 0 2px 4px; }
   .brand-plaque { padding: 4px 10px 4px 6px; gap: 6px; min-height: 44px; }
   .brand-plaque .brand-emblem { width: 26px; height: 26px; }
   .brand-plaque .brand-title { font-size: 0.98rem; letter-spacing: 0.02em; }
@@ -1387,6 +1406,16 @@ dialog form button {
 
 /* ================= 1440px 桌機斷點 ================= */
 @media (min-width: 960px) {
+  body.playing .top,
+  body.playing main {
+    max-width: none;
+  }
+  body.playing .top {
+    padding: 6px 16px;
+  }
+  body.playing main {
+    padding: 0 16px 8px;
+  }
   .a-split {
     grid-template-columns: minmax(0, 1.16fr) minmax(400px, 0.84fr);
     gap: 24px;
@@ -1419,6 +1448,12 @@ dialog form button {
     padding-inline: 44px;
   }
   .top { padding-block: 16px; }
+  body.playing .top {
+    padding: 6px 32px;
+  }
+  body.playing main {
+    padding: 0 32px 6px;
+  }
   .sound-menu {
     inset: 5.5rem max(44px, calc((100vw - 2540px) / 2 + 44px)) auto auto;
     width: 15rem;
