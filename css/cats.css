@@ -159,6 +159,7 @@
   border-radius: 6px;
   box-shadow: 0 2px 0 rgba(14, 22, 42, 0.35);
   text-align: center;
+  text-wrap: balance;
   z-index: 4;
 }
 .tag.long { font-size: 33px; padding: 2px 5px; max-width: 132px; overflow-wrap: anywhere; }
@@ -203,7 +204,7 @@
 }
 .sign.small { font-size: 34px; }
 .sign.mini { font-size: 33px; }
-.sign.wrap { width: max-content; max-width: 152px; white-space: normal; overflow-wrap: anywhere; text-align: center; line-height: 1.06; padding: 4px 5px; }
+.sign.wrap { width: max-content; max-width: 152px; white-space: normal; overflow-wrap: anywhere; text-align: center; text-wrap: balance; line-height: 1.06; padding: 4px 5px; }
 @keyframes pop-sign { from { scale: 0; } 70% { scale: 1.15; } }
 .lamp { z-index: 6; top: 1205px; width: 92px; transform: translate(-50%, 0); filter: drop-shadow(0 0 32px #ffd25e) drop-shadow(0 0 60px #ffb52e); animation: pop-sign 0.5s; }
 
@@ -418,15 +419,8 @@
     min-height: 560px;
     align-items: stretch;
   }
-  .cats[data-phase="done"] {
-    height: auto;
-    min-height: calc(100dvh - 64px);
-  }
   .cats[data-phase="done"] .stage-frame {
-    height: calc(100dvh - 64px);
-    position: sticky;
-    top: 12px;
-    align-self: start;
+    height: 100%;
   }
   .side {
     max-height: 100%;
@@ -435,9 +429,10 @@
     justify-content: safe center;
   }
   .cats[data-phase="done"] .side {
-    max-height: none;
-    overflow: visible;
-    justify-content: flex-start;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    justify-content: stretch;
   }
   .a-turn-card { padding: 14px 16px; gap: 10px; }
   .acts button { min-height: 4.5rem; font-size: 0.9rem; }
@@ -461,11 +456,8 @@
     height: calc(100dvh - 68px);
     min-height: 1440px;
   }
-  .cats[data-phase="done"] {
-    height: auto;
-  }
   .cats[data-phase="done"] .stage-frame {
-    height: calc(100dvh - 68px);
+    height: 100%;
   }
   .a-turn-card { padding: 24px 28px; gap: 14px; }
   .clock { min-width: 84px; min-height: 84px; font-size: 2rem; }
